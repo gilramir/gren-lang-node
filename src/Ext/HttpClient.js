@@ -101,7 +101,7 @@ function request(
       if (!res.ok) {
         return res.arrayBuffer().then((b) => {
           var headers = headersOf(res);
-          return failWith(
+          return () => failWith(
             makeBadStatus(
               res.status,
               res.statusText,
@@ -117,9 +117,9 @@ function request(
         case "NOTHING":
           return res.blob().then((b) => {
             if (b.size === 0) {
-              return succeedWith(respond(makeResponse, res, {}));
+              return () => succeedWith(respond(makeResponse, res, {}));
             } else {
-              return failWith(
+              return () => failWith(
                 makeError(
                   "UNEXPECTED_BODY",
                   "Received response body where I expected none.",
@@ -129,11 +129,11 @@ function request(
           });
 
         case "ANYTHING":
-          return succeedWith(respond(makeResponse, res, {}));
+          return () => succeedWith(respond(makeResponse, res, {}));
 
         case "STRING":
           return res.text().then((t) => {
-            return succeedWith(respond(makeResponse, res, t));
+            return () => succeedWith(respond(makeResponse, res, t));
           });
 
         // The text is parsed here, so that a body that is not JSON fails as it
@@ -141,31 +141,37 @@ function request(
         case "JSON":
           return res.text().then((t) => {
             JSON.parse(t);
-            return succeedWith(respond(makeResponse, res, t));
+            return () => succeedWith(respond(makeResponse, res, t));
           });
 
         case "BYTES":
           return res.arrayBuffer().then((b) => {
-            return succeedWith(respond(makeResponse, res, toBytes(b)));
+            return () => succeedWith(respond(makeResponse, res, toBytes(b)));
           });
 
         case "STREAM":
-          return succeedWith(respond(makeResponse, res, res.body));
+          return () => succeedWith(respond(makeResponse, res, res.body));
       }
     })
     .catch((e) => {
       if (controller.signal.reason === "ERR_TIMEOUT") {
-        return failWith(makeError("TIMEOUT", ""));
+        return () => failWith(makeError("TIMEOUT", ""));
       } else if (e.code === "ERR_INVALID_HTTP_TOKEN") {
-        return failWith(makeError("BAD_HEADERS", ""));
+        return () => failWith(makeError("BAD_HEADERS", ""));
       } else if (e.code === "ERR_INVALID_URL") {
-        return failWith(makeError("BAD_URL", url));
+        return () => failWith(makeError("BAD_URL", url));
       } else {
-        return failWith(
+        return () => failWith(
           makeError("UNKNOWN", "problem with request: " + e.message),
         );
       }
-    });
+    })
+    // Each step above answers how to settle rather than settling, and this
+    // settles outside the chain's .catch: settling runs the Geng continuation,
+    // and a crash there was caught as a failed request and answered a second
+    // time, so the program ended on "completed more than once" in place of
+    // its own crash (gren-lang/core 047b54a fixed Crypto and Stream this way).
+    .then((settle) => settle());
 
   return () => {
     controller.abort();
