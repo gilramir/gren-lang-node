@@ -27,7 +27,19 @@ function onRequest(server, requests, build, succeed, fail) {
     // May want to support non-http protocols, proxies, and X-Forwarded-For header(s).
     // Note: the `request` here is a node `http.IncomingMessage`, not a `http.ClientRequest`,
     // so we can't just look at `request.protocol`, etc.
-    var url = new URL(request.url, `http://${request.headers.host}`);
+    // A request whose Host or target is not a URL is answered 400 here and
+    // goes no further: `new URL` throws for it (`Host: [`), and a throw in
+    // this listener ended the whole server's process (a security review's
+    // L1, geng-lang docs/security-review-2026-11-30.md).
+    var url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host}`);
+    } catch (e) {
+      response.statusCode = 400;
+      response.setHeader("connection", "close");
+      response.end();
+      return;
+    }
     var body = [];
     request
       .on("data", function (chunk) {
@@ -65,10 +77,23 @@ function removeListener(handle, succeed, fail) {
 // an array, which setHeader writes as a line per value; Response lowercases the
 // names, since setHeader matches them without case and a second spelling of
 // one would replace the first.
+//
+// A header node refuses, a value with a CR or an LF or a character past
+// U+00FF, made setHeader throw, which ended the process, and `send` cannot
+// fail; such a response goes out as a 500 with no headers and no body (a
+// security review's L4).
 function respond(response, status, keys, values, body, succeed) {
   response.statusCode = status;
-  for (var i = 0; i < keys.length; i++) {
-    response.setHeader(keys[i], values[i]);
+  try {
+    for (var i = 0; i < keys.length; i++) {
+      response.setHeader(keys[i], values[i]);
+    }
+  } catch (e) {
+    response.getHeaderNames().forEach(function (name) {
+      response.removeHeader(name);
+    });
+    response.statusCode = 500;
+    body = "";
   }
   stream.finished(response, function () {
     succeed();
