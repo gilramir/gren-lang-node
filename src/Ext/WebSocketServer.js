@@ -9,29 +9,70 @@ var _WebSocketServer_nextConnectionId = 0;
 // Every connection's message stream is set up when it arrives, so the server
 // is given the two constructors of `Message` when it is created, and a
 // listener added later only adds itself to the server's set of them.
-function createServer(makeError, textMessage, binaryMessage, host, port, succeed, fail) {
+//
+// Its limits (Dnene83, the security review's L7): a browser's connection is
+// taken only from the server's own origin, one whose Origin names the host it
+// asked for, or one the options allow (`allowedOrigins`), so that a page on
+// another site cannot use a visitor's cookies on it; one without an Origin,
+// which is no browser's, is taken. A message past `maxMessageBytes` is closed
+// by `ws` with 1009. More than `maxBufferedBytes` waiting, sent and not yet
+// written or received and not yet read, closes the connection with 1008.
+function createServer(
+  makeError,
+  textMessage,
+  binaryMessage,
+  host,
+  port,
+  allowedOrigins,
+  maxMessageBytes,
+  maxBufferedBytes,
+  succeed,
+  fail,
+) {
   var WebSocket = require("ws");
-  var server = new WebSocket.Server({ host: host, port: port });
+  var server = new WebSocket.Server({
+    host: host,
+    port: port,
+    maxPayload: maxMessageBytes,
+    verifyClient: function (info, done) {
+      done(originAllowed(info.origin, info.req.headers.host, allowedOrigins), 403, "Forbidden");
+    },
+  });
+  server.__grenMaxBuffered = maxBufferedBytes;
   var connectionListeners = new Set();
   var closeListeners = new Set();
   server.__grenConnectionListeners = connectionListeners;
   server.__grenCloseListeners = closeListeners;
 
-  server.on("connection", function (client) {
+  server.on("connection", function (client, request) {
     // A ReadableStream that surfaces this connection's incoming messages,
     // read through the Stream module from WebSocketServer.Connection.readable.
+    // Its queue counts bytes: the size of the message being enqueued is put
+    // where the strategy reads it, so desiredSize falls below zero when more
+    // than maxBufferedBytes wait unread.
     var streamClosed = false;
     var controller;
-    var readable = new ReadableStream({
-      start: function (c) {
-        controller = c;
+    var nextSize = 0;
+    var readable = new ReadableStream(
+      {
+        start: function (c) {
+          controller = c;
+        },
       },
-    });
+      {
+        highWaterMark: maxBufferedBytes,
+        size: function () {
+          return nextSize;
+        },
+      },
+    );
 
     var connection = {
       id: _WebSocketServer_nextConnectionId++,
       client: client,
       readable: readable,
+      headers: headerPairs(request.headers),
+      maxBuffered: maxBufferedBytes,
     };
 
     connectionListeners.forEach(function (l) {
@@ -40,11 +81,15 @@ function createServer(makeError, textMessage, binaryMessage, host, port, succeed
 
     client.on("message", function (data, isBinary) {
       if (streamClosed) return;
+      nextSize = data.byteLength;
       controller.enqueue(
         isBinary
           ? binaryMessage(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
           : textMessage(data.toString()),
       );
+      if (controller.desiredSize < 0) {
+        client.close(1008, "too much unread");
+      }
     });
 
     client.on("close", function (code, reason) {
@@ -85,6 +130,30 @@ function createServer(makeError, textMessage, binaryMessage, host, port, succeed
   });
 }
 
+// Whether a connection's Origin may connect: none (not a browser), one
+// naming the host the request asked for, or one listed.
+function originAllowed(origin, host, allowed) {
+  if (origin === undefined) return true;
+  if (allowed.indexOf(origin) >= 0) return true;
+  try {
+    return new URL(origin).host === String(host).toLowerCase();
+  } catch (e) {
+    return false;
+  }
+}
+
+// The upgrade request's headers as alternating names and values, as
+// HttpServer reads a request's: names in lowercase, a repeated one as node
+// takes it.
+function headerPairs(headers) {
+  var pairs = [];
+  Object.keys(headers).forEach(function (name) {
+    var value = headers[name];
+    pairs.push(name, Array.isArray(value) ? value.join(", ") : String(value));
+  });
+  return pairs;
+}
+
 // LISTENING
 
 // A listener is its entry in one of the server's two sets (D71): the caller's
@@ -119,7 +188,19 @@ function getReadable(connection) {
   return connection.readable;
 }
 
+function getHeaders(connection) {
+  return connection.headers;
+}
+
+// A send that would leave more than the connection's limit waiting to be
+// written, to a client that does not read, closes it with 1008 and fails.
 function sendData(makeError, connection, data, succeed, fail) {
+  var size = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
+  if (connection.client.bufferedAmount + size > connection.maxBuffered) {
+    connection.client.close(1008, "too much unsent");
+    fail(makeError("EMSGSIZE", "more than the connection's limit waits to be sent"));
+    return;
+  }
   try {
     connection.client.send(data, function (err) {
       if (err) {

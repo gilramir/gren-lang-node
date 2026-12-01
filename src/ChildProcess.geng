@@ -93,11 +93,12 @@ type alias RunOptions =
     }
 
 
-{-| A nice default set of options for the [run](#run) function
+{-| A nice default set of options for the [run](#run) function: no shell, so
+the program gets its arguments as they are given (see [Shell](#Shell)).
 -}
 defaultRunOptions : RunOptions
 defaultRunOptions =
-    { shell = DefaultShell
+    { shell = NoShell
     , workingDirectory = InheritWorkingDirectory
     , environmentVariables = InheritEnvironmentVariables
     , maximumBytesWrittenToStreams = 1024 * 1024 -- 1Mb
@@ -107,9 +108,25 @@ defaultRunOptions =
 
 {-| Which shell should the child process run in?
 
-* `NoShell` executes the process directly, without any shell. A little bit more efficient, but you lose some convinience as shell behaviour (like glob patterns) isn't available for arguments
-* `DefaultShell` executes the process in the default shell for the currently running system
-* `CustomShell` executes the process in the specified shell.
+* `NoShell` executes the program directly, its arguments passed as they are.
+  This is the default.
+* `DefaultShell` runs it through the system's shell: `/bin/sh`, or `cmd.exe`
+  on Windows.
+* `CustomShell` runs it through the shell named.
+
+Under a shell, the program's name is given to the shell as written, so it may
+be shell syntax on purpose (`run perm "ls *.txt | wc -l" [] options`), but
+each argument is quoted for that shell: an argument is always one argument,
+never a command, a glob or a variable. `cmd.exe` and PowerShell are told apart
+by the shell's file name, and any other shell is quoted as a POSIX shell is,
+in a form `sh`, `bash`, `zsh`, `dash` and `fish` all read alike. (Before
+Geng, the default was the shell and the arguments were joined unquoted, so
+`run perm "echo" [ "x; id" ] defaultRunOptions` ran `id`.)
+
+Windows PowerShell 5.1 passes a `"` inside an argument, or a `\` ending one
+that holds a space, to a program wrongly (fixed in PowerShell 7.3); the
+argument is still never a command, but use `NoShell` where its exact text
+matters.
 -}
 type Shell
     = NoShell
@@ -302,11 +319,12 @@ type Connection
     | Detached
 
 
-{-| A nice default set of options for the [spawn](#spawn) function.
+{-| A nice default set of options for the [spawn](#spawn) function: no shell,
+so the program gets its arguments as they are given (see [Shell](#Shell)).
 -}
 defaultSpawnOptions : Connection -> SpawnOptions
 defaultSpawnOptions connection =
-    { shell = DefaultShell
+    { shell = NoShell
     , workingDirectory = InheritWorkingDirectory
     , environmentVariables = InheritEnvironmentVariables
     , runDuration = NoLimit

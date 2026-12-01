@@ -341,6 +341,53 @@ describe("WebSocket Server", { timeout: 10000 }, function () {
     await closeConnection(client);
   });
 
+  // The server's limits (geng-lang Dnene83, the security review's L7).
+  it("refuses a page from another origin", async () => {
+    const status = await new Promise((resolve) => {
+      const client = new WebSocket(url, { origin: "http://elsewhere.example" });
+      client.on("unexpected-response", (req, res) => resolve(res.statusCode));
+      client.on("open", () => resolve("opened"));
+      client.on("error", () => {});
+    });
+    assert.equal(status, 403);
+  });
+
+  it("takes a page from its own origin", async () => {
+    const origin = url.replace("ws://", "http://");
+    const welcome = await new Promise((resolve, reject) => {
+      const client = new WebSocket(url, { origin });
+      client.on("message", (data) => {
+        resolve(data.toString());
+        client.close();
+      });
+      client.on("unexpected-response", (req, res) => reject(new Error("refused " + res.statusCode)));
+    });
+    assert.equal(welcome, "welcome");
+  });
+
+  it("closes a connection whose message is past the limit with 1009", async () => {
+    const client = await connect();
+    await waitForMessage(client);
+    const code = new Promise((resolve) => client.on("close", (c) => resolve(c)));
+    client.on("error", () => {});
+    client.send("A".repeat(1048577));
+    assert.equal(await code, 1009);
+  });
+
+  it("closes a connection that does not read what it is sent with 1008", async () => {
+    const client = await connect();
+    await waitForMessage(client);
+    client.on("error", () => {});
+    // stop reading: the server's echoes wait unwritten until past its limit
+    client._socket.pause();
+    const message = "A".repeat(1048576 - 5);
+    for (let i = 0; i < 40; i++) client.send(message);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const code = new Promise((resolve) => client.on("close", (c) => resolve(c)));
+    client._socket.resume();
+    assert.equal(await code, 1008);
+  });
+
   it("surfaces a connection error through the message stream", async () => {
     const client = await connect();
 

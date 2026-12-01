@@ -5,9 +5,10 @@ var http = require("node:http");
 var stream = require("node:stream");
 
 // The server is a handle (D199). HttpServer.gren takes it out of its `Server`
-// before a listener is added to it.
-function createServer(makeError, host, port, succeed, fail) {
+// before a listener is added to it. It keeps its largest body (Dnene84).
+function createServer(makeError, host, port, maxBodyBytes, succeed, fail) {
   const server = http.createServer();
+  server.gengMaxBodyBytes = maxBodyBytes;
   server.on("error", function (e) {
     fail(makeError(e.code, e.message));
   });
@@ -40,9 +41,38 @@ function onRequest(server, requests, build, succeed, fail) {
       response.end();
       return;
     }
+    // A body past the server's limit is answered 413 and never delivered:
+    // it was read whole into memory, so one client could end the server
+    // (Dnene84, the security review's L5). A declared length past it is
+    // answered before a byte is read; one that grows past it, when it does,
+    // and the connection is closed once the answer is out.
+    var limit = listener.server.gengMaxBodyBytes;
+    var tooLarge = function () {
+      request.removeAllListeners("data");
+      request.removeAllListeners("end");
+      request.on("data", function () {});
+      response.statusCode = 413;
+      response.setHeader("connection", "close");
+      response.on("finish", function () {
+        request.socket.destroy();
+      });
+      response.end();
+    };
+    var declared = Number(request.headers["content-length"]);
+    if (declared > limit) {
+      tooLarge();
+      return;
+    }
     var body = [];
+    var size = 0;
     request
       .on("data", function (chunk) {
+        size += chunk.length;
+        if (size > limit) {
+          body = [];
+          tooLarge();
+          return;
+        }
         body.push(chunk);
       })
       // TODO: Timeouts.
@@ -53,7 +83,7 @@ function onRequest(server, requests, build, succeed, fail) {
         requests.emit(
           build(
             url.href,
-            request.rawHeaders,
+            headerPairs(request.headers),
             request.method,
             new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
             response,
@@ -61,8 +91,25 @@ function onRequest(server, requests, build, succeed, fail) {
         );
       });
   };
+  listener.server = server;
   server.on("request", listener);
   succeed({ server: server, listener: listener });
+}
+
+// The request's headers as node's `request.headers` has them, as alternating
+// names and values: names in lowercase, the first of a repeated Host,
+// Authorization, Content-Type and node's other single-valued headers, and
+// any other repeated one joined with ", " (RFC 9110). The raw headers kept
+// the client's case, which a lookup in lowercase missed, and the last copy
+// of a repeated one, where a proxy in front may have read the first (Dnene87,
+// the security review's L10).
+function headerPairs(headers) {
+  var pairs = [];
+  Object.keys(headers).forEach(function (name) {
+    var value = headers[name];
+    pairs.push(name, Array.isArray(value) ? value.join(", ") : String(value));
+  });
+  return pairs;
 }
 
 function removeListener(handle, succeed, fail) {

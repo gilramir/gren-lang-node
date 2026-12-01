@@ -7,6 +7,8 @@ module HttpServer exposing
     , Server
     , ServerError(..)
     , createServer
+    , createServerWithOptions
+    , defaultMaxBodyBytes
 
     -- Requests
     , Request
@@ -30,7 +32,7 @@ Or the [integration tests](https://github.com/gren-lang/integration-tests/blob/m
 
 ## Initialization
 
-@docs Permission, Server, ServerError, initialize, createServer
+@docs Permission, Server, ServerError, initialize, createServer, createServerWithOptions, defaultMaxBodyBytes
 
 ## Requests
 
@@ -94,12 +96,33 @@ initialize =
 
 
 
-{-| Task to initialize a [`Server`](HttpServer#Server).
+{-| Task to initialize a [`Server`](HttpServer#Server), which takes request
+bodies up to [`defaultMaxBodyBytes`](#defaultMaxBodyBytes).
 -}
 createServer : Permission -> { host : String, port_ : Int } -> Task ServerError Server
-createServer _ options =
-    createServerWith (\code message -> ServerError { code = code, message = message }) options.host options.port_
+createServer permission options =
+    createServerWithOptions permission { host = options.host, port_ = options.port_, maxBodyBytes = defaultMaxBodyBytes }
+
+
+{-| Task to initialize a [`Server`](HttpServer#Server) with the largest request
+body it takes, in bytes. A request whose body is larger is answered
+`413 Payload Too Large`, its connection closed, and never delivered: bodies
+are read whole into memory, so without a limit one client could exhaust the
+server's.
+-}
+createServerWithOptions : Permission -> { host : String, port_ : Int, maxBodyBytes : Int } -> Task ServerError Server
+createServerWithOptions _ options =
+    createServerWith (\code message -> ServerError { code = code, message = message }) options.host options.port_ options.maxBodyBytes
         |> Task.map Server
+
+
+{-| The largest request body [`createServer`](#createServer) takes: 1 MiB, as
+nginx's default. A server that takes uploads names its own with
+[`createServerWithOptions`](#createServerWithOptions).
+-}
+defaultMaxBodyBytes : Int
+defaultMaxBodyBytes =
+    1048576
 
 
 {-| The node server inside a `Server`, which is what the request listener's
@@ -113,13 +136,16 @@ serverHandle (Server handle) =
 
 
 @extern(js, "HttpServer", "createServer")
-createServerWith : (String -> String -> error) -> String -> Int -> Task error Handle
+createServerWith : (String -> String -> error) -> String -> Int -> Int -> Task error Handle
 
 
 -- REQUESTS
 
 
-{-| An incoming HTTP reqest.
+{-| An incoming HTTP reqest. Its header names are in lowercase; a header
+sent more than once is its first value for one that may appear only once
+(`host`, `authorization`, `content-type` and node's others) and its values
+joined with `", "` for any other, as node reads them.
 -}
 type alias Request =
     { headers : Dict String String

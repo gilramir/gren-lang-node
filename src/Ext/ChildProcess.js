@@ -8,6 +8,60 @@ var process = require("node:process");
 var childProcess = require("node:child_process");
 var stream = require("node:stream");
 
+// A command line for a shell: `program` as the caller wrote it, which may be
+// shell syntax on purpose, and each argument quoted for the shell that reads
+// it, so an argument is never a command (Dnene82, the security review's L2:
+// `run perm "echo" [ "x; id" ]` ran `id`). The shell is the one node runs:
+// `cmd.exe` (ComSpec) for `true` on Windows and `/bin/sh` elsewhere, or the
+// named one, read by its file name.
+function commandLine(program, args, shell) {
+  var name =
+    shell === true
+      ? process.platform === "win32"
+        ? process.env.comspec || "cmd.exe"
+        : "/bin/sh"
+      : String(shell);
+  var base = name.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  var quote =
+    base === "cmd"
+      ? cmdQuoted
+      : base === "powershell" || base === "pwsh"
+        ? powershellQuoted
+        : posixQuoted;
+  return [program].concat(args.map(quote)).join(" ");
+}
+
+// sh, bash, zsh, dash and fish alike: runs in single quotes, and `'` and `\`
+// escaped between them, since fish reads `\'` inside single quotes as a quote
+// (puritty's P5 measured the difference).
+function posixQuoted(arg) {
+  if (arg === "") return "''";
+  return arg
+    .split(/(['\\])/)
+    .map(function (part) {
+      return part === "'" || part === "\\"
+        ? "\\" + part
+        : part === ""
+          ? ""
+          : "'" + part + "'";
+    })
+    .join("");
+}
+
+// PowerShell's single quotes, in which only `'` is special, doubled.
+function powershellQuoted(arg) {
+  return "'" + arg.replace(/'/g, "''") + "'";
+}
+
+// cmd.exe, as cross-spawn escapes an argument: the C runtime's quoting
+// (backslashes before a quote doubled, the quote escaped, trailing
+// backslashes doubled), the whole in double quotes, and then every character
+// cmd itself reads, the quotes among them, behind a caret.
+function cmdQuoted(arg) {
+  var crt = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1");
+  return ('"' + crt + '"').replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
+}
+
 function toBytes(buffer) {
   return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
 }
@@ -78,7 +132,7 @@ function run(
 
   if (shell) {
     subProc = childProcess.execFile(
-      [program].concat(args).join(" "),
+      commandLine(program, args, shell),
       cmdOptions,
       cmdCallback,
     );
@@ -141,7 +195,7 @@ function spawn(
   var subproc;
   try {
     subproc = shell
-      ? childProcess.spawn([program].concat(args).join(" "), [], options)
+      ? childProcess.spawn(commandLine(program, args, shell), [], options)
       : childProcess.spawn(program, args, options);
   } catch (e) {
     fail(makeError(program, args, e.code || ""));

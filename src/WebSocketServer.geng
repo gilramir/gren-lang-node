@@ -1,4 +1,4 @@
-module WebSocketServer exposing (CloseReason, Connection, Listener, Message(..), Permission, Server, ServerError(..), connectionId, createServer, initialize, onClose, onConnection, removeListener)
+module WebSocketServer exposing (CloseReason, Connection, Listener, Message(..), Options, Permission, Server, ServerError(..), connectionHeaders, connectionId, createServer, createServerWithOptions, defaultOptions, initialize, onClose, onConnection, removeListener)
 
 {-| Create a WebSocket server that can accept connections and exchange messages.
 
@@ -8,11 +8,11 @@ in a loop, and each connection is read from, written to and closed with
 
 ## Initialization
 
-@docs Permission, Server, ServerError, initialize, createServer
+@docs Permission, Server, ServerError, initialize, createServer, Options, defaultOptions, createServerWithOptions
 
 ## Connections
 
-@docs Connection, connectionId
+@docs Connection, connectionId, connectionHeaders
 
 ## Events
 
@@ -24,6 +24,7 @@ in a loop, and each connection is read from, written to and closed with
 -}
 
 import Bytes exposing (Bytes)
+import Dict exposing (Dict)
 import Extern exposing (Handle)
 import Internal.Connection
 import Source exposing (Source)
@@ -66,15 +67,58 @@ initialize =
     Task.succeed Permission
 
 
-{-| Task to create a WebSocket server.
+{-| Task to create a WebSocket server, with the [`defaultOptions`](#defaultOptions).
 
     WebSocketServer.createServer permission { host = "0.0.0.0", port_ = 8080 }
         |> Task.andThen (\server -> serve server)
 
 -}
 createServer : Permission -> { host : String, port_ : Int } -> Task ServerError Server
-createServer _ options =
-    createServerWith (\code message -> ServerError { code = code, message = message }) TextMessage BinaryMessage options.host options.port_
+createServer permission where_ =
+    createServerWithOptions permission where_ defaultOptions
+
+
+{-| What a server takes:
+
+  - `allowedOrigins`: the origins, besides its own, whose pages may connect,
+    each written as a browser sends it (`"https://app.example.org"`). A
+    browser names the page's origin in every connection, and sends the
+    visitor's cookies whatever the page, so without this check a page on
+    any site could act on the server as its visitor. A connection whose
+    `Origin` names the host it connected to is the server's own and is
+    taken; one with no `Origin` is no browser's and is taken; any other is
+    refused with 403.
+  - `maxMessageBytes`: the largest message taken. A larger one closes the
+    connection with 1009 (message too big).
+  - `maxBufferedBytes`: how much may wait on one connection, sent and not yet
+    written to a client that does not read, or received and not yet read
+    from [`readable`](WebSocketServer.Connection#readable). Past it the
+    connection is closed with 1008, and a send fails.
+
+-}
+type alias Options =
+    { allowedOrigins : Array String
+    , maxMessageBytes : Int
+    , maxBufferedBytes : Int
+    }
+
+
+{-| Only the server's own origin, messages up to 1 MiB, and 16 MiB waiting on a
+connection.
+-}
+defaultOptions : Options
+defaultOptions =
+    { allowedOrigins = []
+    , maxMessageBytes = 1048576
+    , maxBufferedBytes = 16777216
+    }
+
+
+{-| Task to create a WebSocket server with its [`Options`](#Options).
+-}
+createServerWithOptions : Permission -> { host : String, port_ : Int } -> Options -> Task ServerError Server
+createServerWithOptions _ where_ options =
+    createServerWith (\code message -> ServerError { code = code, message = message }) TextMessage BinaryMessage where_.host where_.port_ options.allowedOrigins options.maxMessageBytes options.maxBufferedBytes
         |> Task.map Server
 
 
@@ -100,6 +144,30 @@ connectionId conn =
 
 
 
+{-| The headers of the request that opened the connection: names in
+lowercase, and one sent more than once as `HttpServer` reads it. A server
+that checks more than the origin (a cookie, a token) reads it here.
+-}
+connectionHeaders : Connection -> Dict String String
+connectionHeaders conn =
+    getHeadersExtern (Internal.Connection.handle conn)
+        |> pairs Dict.empty
+
+
+pairs : Dict String String -> Array String -> Dict String String
+pairs dict flat =
+    when Array.takeFirst 2 flat is
+        [ name, value ] ->
+            pairs (Dict.set name value dict) (Array.dropFirst 2 flat)
+
+        _ ->
+            dict
+
+
+@externPure(js, "WebSocketServer", "getHeaders")
+getHeadersExtern : Handle -> Array String
+
+
 -- EXTERNS
 
 
@@ -116,7 +184,7 @@ connection's stream of messages is set up when the connection arrives, whether
 or not anything is listening for it yet.
 -}
 @extern(js, "WebSocketServer", "createServer")
-createServerWith : (String -> String -> error) -> (String -> message) -> (Bytes -> message) -> String -> Int -> Task error Handle
+createServerWith : (String -> String -> error) -> (String -> message) -> (Bytes -> message) -> String -> Int -> Array String -> Int -> Int -> Task error Handle
 
 
 @externPure(js, "WebSocketServer", "getConnectionId")
