@@ -99,6 +99,13 @@ module FileSystem exposing
 @docs Error, errorPath, errorCode, errorToString
 @docs errorIsPermissionDenied, errorIsFileExists, errorIsDirectoryFound, errorIsTooManyOpenFiles, errorIsNoSuchFileOrDirectory, errorIsNotADirectory, errorIsDirectoryNotEmpty, errorIsNotPermitted, errorIsLinkLoop, errorIsPathTooLong, errorIsInvalidInput, errorIsIO
 
+## For `FileSystem.FileHandle`
+
+These two are exposed so that `FileSystem.FileHandle`'s externs can fail with
+this module's [`Error`](#Error) and answer its [`Metadata`](#Metadata).
+
+@docs errorAt, metadataFromHost
+
 -}
 
 
