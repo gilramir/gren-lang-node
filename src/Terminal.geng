@@ -105,8 +105,7 @@ there is none, as for [`initialize`](#initialize).
 This is what a library needs to format its output for the terminal it will be
 read in: a test runner choosing colours, or an argument parser wrapping its help
 text. It mints no [`Permission`](#Permission), so any module may ask, where only
-the application may call [`initialize`](#initialize) (geng-lang
-`m1b-source.md` D258, `m1b-test.md` D292).
+the application may call [`initialize`](#initialize).
 -}
 describe : Task x (Maybe Description)
 describe =

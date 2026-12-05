@@ -558,7 +558,7 @@ responseFromHost status statusText names values body =
 
 
 {-| A response with no body to carry. The implementation passes it one more
-argument, `{}`, which a `{}` parameter could not declare (D203) and this ignores.
+argument, `{}`, which a `{}` parameter could not declare and this ignores.
 -}
 noBody : Int -> String -> Array String -> Array (Array String) -> Response {}
 noBody status statusText names values =

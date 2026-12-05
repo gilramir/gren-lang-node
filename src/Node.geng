@@ -71,10 +71,9 @@ type alias Environment =
     }
 
 
-{-| The `Environment` a `main : Task Never {}` runs in (geng-lang
-`m1b-source.md` §SO12).
+{-| The `Environment` a `main : Task Never {}` runs in.
 
-Only the application may call this, not a package it depends on (D258): the
+Only the application may call this, not a package it depends on: the
 environment is what `init` was handed and nobody else was.
 -}
 @capability

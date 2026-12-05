@@ -130,7 +130,7 @@ type Permission
 {-| Initialize the `FileSystem` subsystem, which gains you the permission to perform
 file system operations.
 
-Only the application may call this, not a package it depends on (D258): a
+Only the application may call this, not a package it depends on: a
 package that needs the file system takes a `Permission` from its caller.
 -}
 @capability
@@ -270,10 +270,9 @@ errorIsIO (Error { code }) =
 
 {-| Represents extra information about an entity in the file system.
 
-`byteSize` and `blocks` are `Int64` (`docs/int64-migration.md` M5): a file is
-allowed to be larger than 2 GB, and a file size is the thing D2's rule --
-"the size, offset or position of something outside the process is an `Int64`"
--- was written about. `blockSize` is a device constant and stays an `Int`.
+`byteSize` and `blocks` are `Int64`: a file is allowed to be larger than 2 GB,
+and the size, offset or position of something outside the process is an
+`Int64`. `blockSize` is a device constant and stays an `Int`.
 -}
 type alias Metadata =
     { entityType : EntityType

@@ -251,10 +251,9 @@ read fh =
 
 {-| Read `length` number of bytes from a file, starting at `offset` bytes.
 
-The offset is an `Int64` and the length is an `Int`, and the difference is
-`docs/int64-migration.md` M1's rule: a position in something outside the process
-has the file's width, and a count of bytes about to be held in memory has
-memory's.
+The offset is an `Int64` and the length is an `Int`: a position in
+something outside the process has the file's width, and a count of bytes about
+to be held in memory has memory's.
 -}
 readFromOffset : ReadableFileHandle a -> { offset : Int64, length : Int } -> Task FileSystem.Error Bytes
 readFromOffset (FileHandle { path, fd }) { offset, length } =
