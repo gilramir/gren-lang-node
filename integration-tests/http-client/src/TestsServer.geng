@@ -83,9 +83,9 @@ main =
         |> Task.andThen
             (\env ->
                 when Array.get 2 env.args |> Maybe.andThen String.toInt is
-                    Just port_ ->
+                    Just port ->
                         Http.initialize
-                            |> Task.andThen (\permission -> Http.createServer permission { host = "127.0.0.1", port_ = port_ })
+                            |> Task.andThen (\permission -> Http.createServer permission { host = "127.0.0.1", port = port })
                             |> Task.andThen (serve env)
                             |> Task.onError
                                 (\(ServerError { code, message }) ->

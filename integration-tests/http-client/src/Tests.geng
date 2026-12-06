@@ -23,8 +23,8 @@ main =
         |> Task.andThen
             (\env ->
                 when Array.get 2 env.args is
-                    Just port_ ->
-                        HttpClient.initializeForHost ("http://localhost:" ++ port_)
+                    Just port ->
+                        HttpClient.initializeForHost ("http://localhost:" ++ port)
                             |> Task.andThen (\permission -> Effectful.run env (suite permission))
 
                     Nothing ->

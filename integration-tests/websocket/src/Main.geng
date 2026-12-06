@@ -30,10 +30,10 @@ main =
         |> Task.andThen
             (\env ->
                 when Array.get 2 env.args |> Maybe.andThen String.toInt is
-                    Just port_ ->
+                    Just port ->
                         WebSocketServer.initialize
-                            |> Task.andThen (\permission -> WebSocketServer.createServer permission { host = "127.0.0.1", port_ = port_ })
-                            |> Task.andThen (serve env port_)
+                            |> Task.andThen (\permission -> WebSocketServer.createServer permission { host = "127.0.0.1", port = port })
+                            |> Task.andThen (serve env port)
                             |> Task.onError
                                 (\(WebSocketServer.ServerError { code, message }) ->
                                     Stream.Log.line env.stderr ("Server error: " ++ code ++ " " ++ message)
@@ -47,7 +47,7 @@ main =
 
 
 serve : Environment -> Int -> WebSocketServer.Server -> Task x {}
-serve env port_ server =
+serve env port server =
     Source.new
         |> Task.andThen
             (\events ->
@@ -56,7 +56,7 @@ serve env port_ server =
                     -- The test script stops the server with SIGTERM, and an
                     -- exit is what lets node write its coverage.
                     |> Task.andThen (\_ -> Node.onSignalTerminate events Stop)
-                    |> Task.andThen (\_ -> Stream.Log.line env.stdout ("WebSocket server started on port " ++ String.fromInt port_))
+                    |> Task.andThen (\_ -> Stream.Log.line env.stdout ("WebSocket server started on port " ++ String.fromInt port))
                     |> Task.andThen (\_ -> loop env events)
             )
 

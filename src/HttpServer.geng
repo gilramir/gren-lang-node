@@ -99,9 +99,9 @@ initialize =
 {-| Task to initialize a [`Server`](HttpServer#Server), which takes request
 bodies up to [`defaultMaxBodyBytes`](#defaultMaxBodyBytes).
 -}
-createServer : Permission -> { host : String, port_ : Int } -> Task ServerError Server
+createServer : Permission -> { host : String, port : Int } -> Task ServerError Server
 createServer permission options =
-    createServerWithOptions permission { host = options.host, port_ = options.port_, maxBodyBytes = defaultMaxBodyBytes }
+    createServerWithOptions permission { host = options.host, port = options.port, maxBodyBytes = defaultMaxBodyBytes }
 
 
 {-| Task to initialize a [`Server`](HttpServer#Server) with the largest request
@@ -110,9 +110,9 @@ body it takes, in bytes. A request whose body is larger is answered
 are read whole into memory, so without a limit one client could exhaust the
 server's.
 -}
-createServerWithOptions : Permission -> { host : String, port_ : Int, maxBodyBytes : Int } -> Task ServerError Server
+createServerWithOptions : Permission -> { host : String, port : Int, maxBodyBytes : Int } -> Task ServerError Server
 createServerWithOptions _ options =
-    createServerWith (\code message -> ServerError { code = code, message = message }) options.host options.port_ options.maxBodyBytes
+    createServerWith (\code message -> ServerError { code = code, message = message }) options.host options.port options.maxBodyBytes
         |> Task.map Server
 
 
@@ -225,7 +225,7 @@ toRequest
         Url.fromString url
             |> Maybe.withDefault
                 { protocol = Http
-                , port_ = Nothing
+                , port = Nothing
                 , host = ""
                 , path = ""
                 , query = Nothing

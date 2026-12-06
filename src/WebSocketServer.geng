@@ -69,11 +69,11 @@ initialize =
 
 {-| Task to create a WebSocket server, with the [`defaultOptions`](#defaultOptions).
 
-    WebSocketServer.createServer permission { host = "0.0.0.0", port_ = 8080 }
+    WebSocketServer.createServer permission { host = "0.0.0.0", port = 8080 }
         |> Task.andThen (\server -> serve server)
 
 -}
-createServer : Permission -> { host : String, port_ : Int } -> Task ServerError Server
+createServer : Permission -> { host : String, port : Int } -> Task ServerError Server
 createServer permission where_ =
     createServerWithOptions permission where_ defaultOptions
 
@@ -116,9 +116,9 @@ defaultOptions =
 
 {-| Task to create a WebSocket server with its [`Options`](#Options).
 -}
-createServerWithOptions : Permission -> { host : String, port_ : Int } -> Options -> Task ServerError Server
+createServerWithOptions : Permission -> { host : String, port : Int } -> Options -> Task ServerError Server
 createServerWithOptions _ where_ options =
-    createServerWith (\code message -> ServerError { code = code, message = message }) TextMessage BinaryMessage where_.host where_.port_ options.allowedOrigins options.maxMessageBytes options.maxBufferedBytes
+    createServerWith (\code message -> ServerError { code = code, message = message }) TextMessage BinaryMessage where_.host where_.port options.allowedOrigins options.maxMessageBytes options.maxBufferedBytes
         |> Task.map Server
 
 

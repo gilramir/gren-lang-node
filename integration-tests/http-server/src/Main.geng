@@ -30,11 +30,11 @@ main =
         |> Task.andThen
             (\env ->
                 when Array.get 2 env.args |> Maybe.andThen String.toInt is
-                    Just port_ ->
+                    Just port ->
                         Task.map2 (\fs http -> { fs = fs, http = http }) FileSystem.initialize Http.initialize
                             |> Task.andThen
                                 (\permissions ->
-                                    Http.createServer permissions.http { host = "127.0.0.1", port_ = port_ }
+                                    Http.createServer permissions.http { host = "127.0.0.1", port = port }
                                         |> Task.andThen (serve env permissions.fs)
                                 )
                             |> Task.onError
