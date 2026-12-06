@@ -43,6 +43,7 @@ the status set by [`setExitCode`](#setExitCode), or sooner with
 import Bytes exposing (Bytes)
 import Dict exposing ( Dict )
 import Task exposing ( Task )
+import UInt8
 import Extern exposing (Handle)
 import FileSystem.Path exposing (Path)
 import Stream
@@ -249,6 +250,13 @@ The exit status can be read by other processes on your system. Any value other
 than 0 is considered an error, but there are no other formal requirements for
 what makes an exit status.
 
+The status is a `UInt8`, 0 to 255, which is what every platform's parent can
+read: POSIX keeps a status's low eight bits. A literal needs no annotation,
+`exitWithCode 2`. An `Int` becomes one through
+[UInt8.fromIntChecked](UInt8#fromIntChecked), which answers `Nothing` out of
+range; [UInt8.fromInt](UInt8#fromInt) saturates, so a negative `Int` would
+end the program with 0, which reads as success.
+
 The task never completes. Standard output and standard error are written
 through before the program ends, as they are when `main` completes, but
 anything else still running is not waited for: a file being written or a
@@ -257,9 +265,9 @@ request in flight is abandoned.
 A program that has only a status to set, and would rather finish what it is
 doing, sets it with [`setExitCode`](#setExitCode) and lets `main` complete.
 -}
-exitWithCode : Int -> Task x a
+exitWithCode : UInt8 -> Task x a
 exitWithCode code =
-    exitWithCodeExtern code
+    exitWithCodeExtern (UInt8.toInt code)
 
 
 {-| Set the error code that the program will return once it finishes.
@@ -268,9 +276,9 @@ Note: This will not terminate your program, so things like http calls
 or writes to the filesystem will be allowed to complete. However,
 the program will only exit once there are no ongoing tasks.
 -}
-setExitCode : Int -> Task x {}
+setExitCode : UInt8 -> Task x {}
 setExitCode code =
-    setExitCodeExtern code
+    setExitCodeExtern (UInt8.toInt code)
 
 
 -- EXTERNS
