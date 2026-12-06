@@ -1,13 +1,16 @@
 module Main exposing (main)
 
+import Node
 import Task exposing (Task)
-import Test
 import Test.FileSystemPath as FileSystemPath
-import Test.Runner.Node exposing (run)
+import Test.Runner.Node
 
 
 main : Task Never {}
 main =
-    run <|
-        Test.describe "Gren Node Tests"
-            [ FileSystemPath.tests ]
+    Node.getEnvironment
+        |> Task.andThen
+            (\env ->
+                Test.Runner.Node.run env
+                    (FileSystemPath.suites)
+            )

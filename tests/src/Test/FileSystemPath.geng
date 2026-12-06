@@ -1,292 +1,300 @@
-module Test.FileSystemPath exposing (tests)
+module Test.FileSystemPath exposing (suites)
 
 import Expect
 import FileSystem.Path as Path
-import Test exposing (Test, describe, test)
+import Test exposing (Test, group, pure)
 
 
-tests : Test
-tests =
-    describe "FileSystem.Path Tests"
-        [ describe "fromPosixString"
-            [ test "absolute file" <| \{} ->
-                Path.fromPosixString "/some/long/path.js"
-                    |> Expect.equal
-                        { root = "/"
-                        , directory = [ "some", "long" ]
-                        , filename = "path"
-                        , extension = "js"
-                        }
-            , test "absolute file without extension" <| \{} ->
-                Path.fromPosixString "/some/long"
-                    |> Expect.equal
-                        { root = "/"
-                        , directory = [ "some" ]
-                        , filename = "long"
-                        , extension = ""
-                        }
-            , test "relative file" <| \{} ->
-                Path.fromPosixString "some/other/file"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = [ "some", "other" ]
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "just a file name" <| \{} ->
-                Path.fromPosixString "file.md"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = "file"
-                        , extension = "md"
-                        }
-            , test "paths are normalized" <| \{} ->
-                Path.fromPosixString "some/other/file/."
-                    |> Expect.equal
-                        { root = ""
-                        , directory = [ "some", "other" ]
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "paths are normalized, but leading . is kept" <| \{} ->
-                Path.fromPosixString "./file"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = [ "." ]
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "paths are normalized, even in extreme cases" <| \{} ->
-                Path.fromPosixString "some/other//file/other/.."
-                    |> Expect.equal
-                        { root = ""
-                        , directory = [ "some", "other" ]
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "empty path" <| \{} ->
-                Path.fromPosixString ""
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = ""
-                        , extension = ""
-                        }
-            , test "current path" <| \{} ->
-                Path.fromPosixString ""
-                    |> Expect.equal (Path.fromPosixString ".")
-            , test "file with multiple dots" <| \{} ->
-                Path.fromPosixString "archive.tar.gz"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = "archive.tar"
-                        , extension = "gz"
-                        }
-            , test "hidden file" <| \{} ->
-                Path.fromPosixString ".hidden"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = ".hidden"
-                        , extension = ""
-                        }
-            , test "file with multiple extensions" <| \{} ->
-                Path.fromPosixString "file.backup.old"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = "file.backup"
-                        , extension = "old"
-                        }
-            , test "absolute path with trailing slash" <| \{} ->
-                Path.fromPosixString "/some/path/"
-                    |> Expect.equal
-                        { root = "/"
-                        , directory = [ "some" ]
-                        , filename = "path"
-                        , extension = ""
-                        }
-            ]
-        , describe "fromWin32String"
-            [ test "absolute file" <| \{} ->
-                Path.fromWin32String "C:\\some\\long\\path.js"
-                    |> Expect.equal
-                        { root = "C:\\"
-                        , directory = [ "some", "long" ]
-                        , filename = "path"
-                        , extension = "js"
-                        }
-            , test "absolute file without extension" <| \{} ->
-                Path.fromWin32String "C:\\some\\long"
-                    |> Expect.equal
-                        { root = "C:\\"
-                        , directory = [ "some" ]
-                        , filename = "long"
-                        , extension = ""
-                        }
-            , test "relative file" <| \{} ->
-                Path.fromWin32String "some\\other\\file"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = [ "some", "other" ]
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "just a file name" <| \{} ->
-                Path.fromWin32String "file.md"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = "file"
-                        , extension = "md"
-                        }
-            , test "paths are normalized" <| \{} ->
-                Path.fromWin32String "some\\other\\file\\."
-                    |> Expect.equal
-                        { root = ""
-                        , directory = [ "some", "other" ]
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "paths are normalized, leading . is ignored" <| \{} ->
-                Path.fromWin32String ".\\file"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "paths are normalized, even in extreme cases" <| \{} ->
-                Path.fromWin32String "some\\other\\\\file\\other\\.."
-                    |> Expect.equal
-                        { root = ""
-                        , directory = [ "some", "other" ]
-                        , filename = "file"
-                        , extension = ""
-                        }
-            , test "empty path" <| \{} ->
-                Path.fromWin32String ""
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = ""
-                        , extension = ""
-                        }
-            , test "current path" <| \{} ->
-                Path.fromWin32String ""
-                    |> Expect.equal (Path.fromWin32String ".")
-            , test "UNC path" <| \{} ->
-                Path.fromWin32String "\\\\server\\share\\file.txt"
-                    |> Expect.equal
-                        { root = "\\\\server\\share\\"
-                        , directory = []
-                        , filename = "file"
-                        , extension = "txt"
-                        }
-            , test "file with multiple dots" <| \{} ->
-                Path.fromWin32String "archive.tar.gz"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = "archive.tar"
-                        , extension = "gz"
-                        }
-            , test "hidden file" <| \{} ->
-                Path.fromWin32String ".hidden"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = ".hidden"
-                        , extension = ""
-                        }
-            , test "file with multiple extensions" <| \{} ->
-                Path.fromWin32String "file.backup.old"
-                    |> Expect.equal
-                        { root = ""
-                        , directory = []
-                        , filename = "file.backup"
-                        , extension = "old"
-                        }
-            ]
-        , describe "to*String"
-            [ test "toPosixString is the inverse of fromPosixString" <| \{} ->
-                let
-                    pathStr =
-                        "/some/specific/file.md"
+suites : Array Test.Suite
+suites =
+    [ Test.suite
+        { name = "FileSystem.Path Tests"
+        , setUpSuite = Test.noSuiteFixture
+        , tearDownSuite = Test.noTearDown
+        , setUp = Test.noFixture
+        , tearDown = Test.noTearDown
+        , tests =
+            [ group "fromPosixString"
+                [ pure "absolute file" <| \{} ->
+                    Path.fromPosixString "/some/long/path.js"
+                        |> Expect.equal
+                            { root = "/"
+                            , directory = [ "some", "long" ]
+                            , filename = "path"
+                            , extension = "js"
+                            }
+                , pure "absolute file without extension" <| \{} ->
+                    Path.fromPosixString "/some/long"
+                        |> Expect.equal
+                            { root = "/"
+                            , directory = [ "some" ]
+                            , filename = "long"
+                            , extension = ""
+                            }
+                , pure "relative file" <| \{} ->
+                    Path.fromPosixString "some/other/file"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = [ "some", "other" ]
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "just a file name" <| \{} ->
+                    Path.fromPosixString "file.md"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = "file"
+                            , extension = "md"
+                            }
+                , pure "paths are normalized" <| \{} ->
+                    Path.fromPosixString "some/other/file/."
+                        |> Expect.equal
+                            { root = ""
+                            , directory = [ "some", "other" ]
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "paths are normalized, but leading . is kept" <| \{} ->
+                    Path.fromPosixString "./file"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = [ "." ]
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "paths are normalized, even in extreme cases" <| \{} ->
+                    Path.fromPosixString "some/other//file/other/.."
+                        |> Expect.equal
+                            { root = ""
+                            , directory = [ "some", "other" ]
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "empty path" <| \{} ->
+                    Path.fromPosixString ""
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = ""
+                            , extension = ""
+                            }
+                , pure "current path" <| \{} ->
+                    Path.fromPosixString ""
+                        |> Expect.equal (Path.fromPosixString ".")
+                , pure "file with multiple dots" <| \{} ->
+                    Path.fromPosixString "archive.tar.gz"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = "archive.tar"
+                            , extension = "gz"
+                            }
+                , pure "hidden file" <| \{} ->
+                    Path.fromPosixString ".hidden"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = ".hidden"
+                            , extension = ""
+                            }
+                , pure "file with multiple extensions" <| \{} ->
+                    Path.fromPosixString "file.backup.old"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = "file.backup"
+                            , extension = "old"
+                            }
+                , pure "absolute path with trailing slash" <| \{} ->
+                    Path.fromPosixString "/some/path/"
+                        |> Expect.equal
+                            { root = "/"
+                            , directory = [ "some" ]
+                            , filename = "path"
+                            , extension = ""
+                            }
+                ]
+            , group "fromWin32String"
+                [ pure "absolute file" <| \{} ->
+                    Path.fromWin32String "C:\\some\\long\\path.js"
+                        |> Expect.equal
+                            { root = "C:\\"
+                            , directory = [ "some", "long" ]
+                            , filename = "path"
+                            , extension = "js"
+                            }
+                , pure "absolute file without extension" <| \{} ->
+                    Path.fromWin32String "C:\\some\\long"
+                        |> Expect.equal
+                            { root = "C:\\"
+                            , directory = [ "some" ]
+                            , filename = "long"
+                            , extension = ""
+                            }
+                , pure "relative file" <| \{} ->
+                    Path.fromWin32String "some\\other\\file"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = [ "some", "other" ]
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "just a file name" <| \{} ->
+                    Path.fromWin32String "file.md"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = "file"
+                            , extension = "md"
+                            }
+                , pure "paths are normalized" <| \{} ->
+                    Path.fromWin32String "some\\other\\file\\."
+                        |> Expect.equal
+                            { root = ""
+                            , directory = [ "some", "other" ]
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "paths are normalized, leading . is ignored" <| \{} ->
+                    Path.fromWin32String ".\\file"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "paths are normalized, even in extreme cases" <| \{} ->
+                    Path.fromWin32String "some\\other\\\\file\\other\\.."
+                        |> Expect.equal
+                            { root = ""
+                            , directory = [ "some", "other" ]
+                            , filename = "file"
+                            , extension = ""
+                            }
+                , pure "empty path" <| \{} ->
+                    Path.fromWin32String ""
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = ""
+                            , extension = ""
+                            }
+                , pure "current path" <| \{} ->
+                    Path.fromWin32String ""
+                        |> Expect.equal (Path.fromWin32String ".")
+                , pure "UNC path" <| \{} ->
+                    Path.fromWin32String "\\\\server\\share\\file.txt"
+                        |> Expect.equal
+                            { root = "\\\\server\\share\\"
+                            , directory = []
+                            , filename = "file"
+                            , extension = "txt"
+                            }
+                , pure "file with multiple dots" <| \{} ->
+                    Path.fromWin32String "archive.tar.gz"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = "archive.tar"
+                            , extension = "gz"
+                            }
+                , pure "hidden file" <| \{} ->
+                    Path.fromWin32String ".hidden"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = ".hidden"
+                            , extension = ""
+                            }
+                , pure "file with multiple extensions" <| \{} ->
+                    Path.fromWin32String "file.backup.old"
+                        |> Expect.equal
+                            { root = ""
+                            , directory = []
+                            , filename = "file.backup"
+                            , extension = "old"
+                            }
+                ]
+            , group "to*String"
+                [ pure "toPosixString is the inverse of fromPosixString" <| \{} ->
+                    let
+                        pathStr =
+                            "/some/specific/file.md"
 
-                    path =
-                        Path.fromPosixString pathStr
-                in
-                Expect.equal pathStr (Path.toPosixString path)
-            , test "toPosixString works on simple file name" <| \{} ->
-                let
-                    pathStr =
-                        "file.md"
+                        path =
+                            Path.fromPosixString pathStr
+                    in
+                    Expect.equal pathStr (Path.toPosixString path)
+                , pure "toPosixString works on simple file name" <| \{} ->
+                    let
+                        pathStr =
+                            "file.md"
 
-                    path =
-                        Path.fromPosixString pathStr
-                in
-                Expect.equal pathStr (Path.toPosixString path)
-            , test "toWin32String is the inverse of fromWin32String" <| \{} ->
-                let
-                    pathStr =
-                        "C:\\some\\specific\\file.md"
+                        path =
+                            Path.fromPosixString pathStr
+                    in
+                    Expect.equal pathStr (Path.toPosixString path)
+                , pure "toWin32String is the inverse of fromWin32String" <| \{} ->
+                    let
+                        pathStr =
+                            "C:\\some\\specific\\file.md"
 
-                    path =
-                        Path.fromWin32String pathStr
-                in
-                Expect.equal pathStr (Path.toWin32String path)
-            , test "Path is platform agnostic" <| \{} ->
-                let
-                    pathStr =
-                        "C:\\some\\specific\\file.md"
+                        path =
+                            Path.fromWin32String pathStr
+                    in
+                    Expect.equal pathStr (Path.toWin32String path)
+                , pure "Path is platform agnostic" <| \{} ->
+                    let
+                        pathStr =
+                            "C:\\some\\specific\\file.md"
 
-                    path =
-                        Path.fromWin32String pathStr
-                in
-                Expect.equal "/some/specific/file.md" (Path.toPosixString path)
+                        path =
+                            Path.fromWin32String pathStr
+                    in
+                    Expect.equal "/some/specific/file.md" (Path.toPosixString path)
+                ]
+            , group "filenameWithExtension"
+                [ pure "Returns the filename with extension" <| \{} ->
+                    Expect.equal "file.md" (Path.filenameWithExtension (Path.fromPosixString "/dir/file.md"))
+                , pure "Or just the filename if no extension is set" <| \{} ->
+                    Expect.equal "file" (Path.filenameWithExtension (Path.fromPosixString "/dir/file"))
+                ]
+            , group "append"
+                [ pure "Joins two paths" <| \{} ->
+                    Path.fromPosixString "/some/longer/file.md"
+                        |> Path.append (Path.fromPosixString "/with/more")
+                        |> Path.toPosixString
+                        |> Expect.equal "/some/longer/file.md/with/more"
+                , pure "Preserves root" <| \{} ->
+                    Path.fromPosixString "/some/path"
+                        |> Path.append (Path.fromPosixString "nested/file.md")
+                        |> Path.toPosixString
+                        |> Expect.equal "/some/path/nested/file.md"
+                ]
+            , group "join"
+                [ pure "Easier way to join many paths" <| \{} ->
+                    Expect.equal
+                        (Path.fromPosixString "one"
+                            |> Path.append (Path.fromPosixString "two/three")
+                            |> Path.append (Path.fromPosixString "/file.md")
+                        )
+                        (Path.join
+                            [ Path.fromPosixString "one"
+                            , Path.fromPosixString "two/three"
+                            , Path.fromPosixString "/file.md"
+                            ]
+                        )
+                , pure "Preserves root" <| \{} ->
+                    Expect.equal
+                        (Path.fromPosixString "/my/long/path/to/file.md")
+                        (Path.join
+                            [ Path.fromPosixString "/my/long"
+                            , Path.fromPosixString "path/to"
+                            , Path.fromPosixString "file.md"
+                            ]
+                        )
+                ]
             ]
-        , describe "filenameWithExtension"
-            [ test "Returns the filename with extension" <| \{} ->
-                Expect.equal "file.md" (Path.filenameWithExtension (Path.fromPosixString "/dir/file.md"))
-            , test "Or just the filename if no extension is set" <| \{} ->
-                Expect.equal "file" (Path.filenameWithExtension (Path.fromPosixString "/dir/file"))
-            ]
-        , describe "append"
-            [ test "Joins two paths" <| \{} ->
-                Path.fromPosixString "/some/longer/file.md"
-                    |> Path.append (Path.fromPosixString "/with/more")
-                    |> Path.toPosixString
-                    |> Expect.equal "/some/longer/file.md/with/more"
-            , test "Preserves root" <| \{} ->
-                Path.fromPosixString "/some/path"
-                    |> Path.append (Path.fromPosixString "nested/file.md")
-                    |> Path.toPosixString
-                    |> Expect.equal "/some/path/nested/file.md"
-            ]
-        , describe "join"
-            [ test "Easier way to join many paths" <| \{} ->
-                Expect.equal
-                    (Path.fromPosixString "one"
-                        |> Path.append (Path.fromPosixString "two/three")
-                        |> Path.append (Path.fromPosixString "/file.md")
-                    )
-                    (Path.join
-                        [ Path.fromPosixString "one"
-                        , Path.fromPosixString "two/three"
-                        , Path.fromPosixString "/file.md"
-                        ]
-                    )
-            , test "Preserves root" <| \{} ->
-                Expect.equal
-                    (Path.fromPosixString "/my/long/path/to/file.md")
-                    (Path.join
-                        [ Path.fromPosixString "/my/long"
-                        , Path.fromPosixString "path/to"
-                        , Path.fromPosixString "file.md"
-                        ]
-                    )
-            ]
-        ]
+        }
+    ]
