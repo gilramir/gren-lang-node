@@ -181,3 +181,41 @@ function request(
 function believe(x) {
   return x;
 }
+
+// A request under `initializeForHost base` (Dnene129; node#85): a URL that is
+// not a full one is appended to the base, as it always was, and a full one is
+// taken as written. Either way the result is parsed, and it must have the
+// base's scheme, host and port, and a path at or under the base's, compared
+// after `..` and `.` are resolved. Otherwise the answer is `refuse` with why,
+// and no request is made. The check was the string append alone, so `:8080/`,
+// `.evil.net/` or `@evil.net/` reached another port or host, and a full URL
+// was appended to the base.
+function resolveForHost(accept, refuse, base, url) {
+  var baseUrl;
+  try {
+    baseUrl = new URL(base);
+  } catch (e) {
+    return refuse("the permission's base " + JSON.stringify(base) + " is not a URL");
+  }
+  var full = URL.canParse(url) ? url : base + url;
+  var target;
+  try {
+    target = new URL(full);
+  } catch (e) {
+    return refuse(JSON.stringify(full) + " is not a URL");
+  }
+  if (target.protocol !== baseUrl.protocol || target.host !== baseUrl.host) {
+    return refuse(
+      target.href + " is not on " + baseUrl.protocol + "//" + baseUrl.host +
+        ", the only host this permission reaches",
+    );
+  }
+  var basePath = baseUrl.pathname;
+  var under =
+    target.pathname === basePath ||
+    target.pathname.startsWith(basePath.endsWith("/") ? basePath : basePath + "/");
+  if (!under) {
+    return refuse(target.href + " is not under " + baseUrl.href + ", the only path this permission reaches");
+  }
+  return accept(target.href);
+}

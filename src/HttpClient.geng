@@ -105,8 +105,18 @@ initialize =
     Task.succeed AnyPermission
 
 
-{-| Call during application initialization to get a host-specific permission. Code that has this permission value, will only
-be able to contact a specific host.
+{-| Call during application initialization to get a permission for one host,
+given as a base URL: a scheme, a host, a port if it is not the scheme's, and a
+path if requests are to stay under one.
+
+    initializeForHost "https://api.example.com/v1"
+
+A request's URL is appended to the base (`"/users"` asks for
+`https://api.example.com/v1/users`), or may be a full URL. Either way it must
+have the base's scheme, host and port, and a path at or under the base's; one
+that does not fails with [`BadUrl`](#Error) saying why, and no request is made.
+So `":8080/"`, `".example.net/"` and `"/../admin"` are refused, as is any full
+URL to another host.
 -}
 @capability
 initializeForHost : String -> Task x Permission
@@ -438,15 +448,40 @@ expectStream req =
 
 
 {-| Send a request. The task will either complete with a successful [Response](#Response), or an [Error](#Error).
+
+Under a permission from [`initializeForHost`](#initializeForHost), a URL that
+leaves its host or its path fails with `BadUrl`, and nothing is sent.
 -}
 send
     : Permission 
     -> RequestConfiguration expectedBody
     -> Task Error (Response expectedBody)
 send permission config =
+    when permission is
+        AnyPermission ->
+            sendResolved config
+
+        SpecificPermission base ->
+            when resolveForHost Ok Err base config.url is
+                Ok url ->
+                    sendResolved { config | url = url }
+
+                Err why ->
+                    Task.fail (BadUrl why)
+
+
+{-| Resolve a URL under a host's permission (Dnene129): the URL, or why it is
+refused. See `initializeForHost`.
+-}
+@externPure(js, "HttpClient", "resolveForHost")
+resolveForHost : (String -> r) -> (String -> r) -> String -> String -> r
+
+
+sendResolved : RequestConfiguration expectedBody -> Task Error (Response expectedBody)
+sendResolved config =
     let
         kernel =
-            kernelRequestConfig permission config
+            kernelRequestConfig config
 
         run expectType makeResponse bodyStream =
             { expectType = expectType
@@ -639,19 +674,10 @@ type alias KernelRequestConfig a =
     }
 
 
-kernelRequestConfig : Permission -> RequestConfiguration a -> KernelRequestConfig a
-kernelRequestConfig permission config =
-    let
-        actualUrl =
-            when permission is
-                AnyPermission ->
-                    config.url
-
-                SpecificPermission prefix ->
-                    prefix ++ config.url
-    in
+kernelRequestConfig : RequestConfiguration a -> KernelRequestConfig a
+kernelRequestConfig config =
     { method = methodToString config.method
-    , url = actualUrl
+    , url = config.url
     , headers = config.headers
     , bodyType = bodyTypeAsString config.body
     , body = config.body
