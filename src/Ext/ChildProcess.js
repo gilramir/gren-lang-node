@@ -7,6 +7,8 @@
 var process = require("node:process");
 var childProcess = require("node:child_process");
 var stream = require("node:stream");
+var fs = require("node:fs");
+var path = require("node:path");
 
 // A command line for a shell: `program` as the caller wrote it, which may be
 // shell syntax on purpose, and each argument quoted for the shell that reads
@@ -14,7 +16,13 @@ var stream = require("node:stream");
 // `run perm "echo" [ "x; id" ]` ran `id`). The shell is the one node runs:
 // `cmd.exe` (ComSpec) for `true` on Windows and `/bin/sh` elsewhere, or the
 // named one, read by its file name.
-function commandLine(program, args, shell) {
+//
+// Under cmd, a batch file (`.cmd`, `.bat`) reads its arguments a second time,
+// when it expands `%*` or `%1`, so a quoted `&` that the first reading kept
+// runs there: a `.cmd` given `a"&echo x>f` ran the `echo` (geng-lang releasing.md
+// RL20, row 03, measured on Windows 11; the class is BatBadBut). For one, each
+// argument is escaped for cmd twice, as cross-spawn does.
+function commandLine(program, args, shell, cwd) {
   var name =
     shell === true
       ? process.platform === "win32"
@@ -24,11 +32,45 @@ function commandLine(program, args, shell) {
   var base = name.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
   var quote =
     base === "cmd"
-      ? cmdQuoted
+      ? isBatchFile(program, cwd)
+        ? function (arg) {
+            return cmdMetaEscaped(cmdQuoted(arg));
+          }
+        : cmdQuoted
       : base === "powershell" || base === "pwsh"
         ? powershellQuoted
         : posixQuoted;
   return [program].concat(args.map(quote)).join(" ");
+}
+
+// Whether cmd runs `program`'s first word as a batch file: by its extension
+// if it has one, and otherwise as cmd finds it, in the working directory and
+// then each `PATH` directory, trying each `PATHEXT` extension in turn. A name
+// it cannot find is not one, and cmd will fail to run it anyway.
+function isBatchFile(program, cwd) {
+  var first = program.trim();
+  first = first.startsWith('"')
+    ? first.slice(1).split('"')[0]
+    : first.split(/\s/)[0];
+  var batch = /\.(cmd|bat)$/i;
+  if (path.extname(first) !== "") {
+    return batch.test(first);
+  }
+  var exts = (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  var dirs = /[\\/]/.test(first)
+    ? [""]
+    : [cwd || process.cwd()].concat((process.env.PATH || "").split(path.delimiter).filter(Boolean));
+  for (var i = 0; i < dirs.length; i++) {
+    for (var j = 0; j < exts.length; j++) {
+      var candidate = path.resolve(cwd || process.cwd(), dirs[i], first + exts[j]);
+      try {
+        if (fs.statSync(candidate).isFile()) {
+          return batch.test(exts[j]);
+        }
+      } catch (e) {}
+    }
+  }
+  return false;
 }
 
 // sh, bash, zsh, dash and fish alike: runs in single quotes, and `'` and `\`
@@ -59,7 +101,12 @@ function powershellQuoted(arg) {
 // cmd itself reads, the quotes among them, behind a caret.
 function cmdQuoted(arg) {
   var crt = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1");
-  return ('"' + crt + '"').replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
+  return cmdMetaEscaped('"' + crt + '"');
+}
+
+// Every character cmd reads, behind a caret.
+function cmdMetaEscaped(text) {
+  return text.replace(/([()\][%!^"`<>&|;, *?])/g, "^$1");
 }
 
 function toBytes(buffer) {
@@ -138,7 +185,7 @@ function run(
   try {
     if (shell) {
       subProc = childProcess.execFile(
-        commandLine(program, args, shell),
+        commandLine(program, args, shell, cmdOptions.cwd),
         cmdOptions,
         cmdCallback,
       );
@@ -205,7 +252,7 @@ function spawn(
   var subproc;
   try {
     subproc = shell
-      ? childProcess.spawn(commandLine(program, args, shell), [], options)
+      ? childProcess.spawn(commandLine(program, args, shell, options.cwd), [], options)
       : childProcess.spawn(program, args, options);
   } catch (e) {
     fail(makeError(program, args, e.code || ""));
