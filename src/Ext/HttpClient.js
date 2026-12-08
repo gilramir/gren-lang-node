@@ -158,11 +158,13 @@ function request(
         return () => failWith(makeError("TIMEOUT", ""));
       } else if (e.code === "ERR_INVALID_HTTP_TOKEN") {
         return () => failWith(makeError("BAD_HEADERS", ""));
-      } else if (e.code === "ERR_INVALID_URL") {
+      } else if (e.code === "ERR_INVALID_URL" || (e.cause && e.cause.code === "ERR_INVALID_URL")) {
+        // fetch throws a TypeError whose cause holds the code, so this was
+        // never reached and a bad URL was an UnknownError (RL20, row 16).
         return () => failWith(makeError("BAD_URL", url));
       } else {
         return () => failWith(
-          makeError("UNKNOWN", "problem with request: " + e.message),
+          makeError("UNKNOWN", "problem with request: " + e.message + causeOf(e)),
         );
       }
     })
@@ -176,6 +178,22 @@ function request(
   return () => {
     controller.abort();
   };
+}
+
+// What fetch's "fetch failed" leaves out: its `cause`, the network's own
+// error, with its code (`ECONNREFUSED`, `ENOTFOUND`, ...), and each error of
+// an AggregateError, which node gives when every address of a host failed.
+// Without it every network failure read the same (node#86; geng-lang
+// releasing.md RL20, row 16).
+function causeOf(e) {
+  var cause = e && e.cause;
+  if (!cause) return "";
+  var parts = (cause.errors && cause.errors.length ? cause.errors : [cause])
+    .map(function (c) {
+      var message = String((c && c.message) || c);
+      return c && c.code && message.indexOf(c.code) === -1 ? c.code + ": " + message : message;
+    });
+  return " (" + parts.join("; ") + ")";
 }
 
 function believe(x) {
