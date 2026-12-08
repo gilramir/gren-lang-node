@@ -165,17 +165,14 @@ parentPath path =
 
         Just { last, initial } ->
             let
+                -- The last directory read as a parse reads a name, at its
+                -- last dot, a leading dot not counting: split at every dot it
+                -- kept `archive.tar.gz` whole, where the parser gives
+                -- `archive.tar` and `gz` (node#82; geng-lang releasing.md
+                -- RL20, row 09). A directory holds no separator, so the POSIX
+                -- parse reads it for either format.
                 { filename, extension } =
-                    when String.split "." last is
-                        [ file, ext ] ->
-                            { filename = file
-                            , extension = ext
-                            }
-
-                        _ ->
-                            { filename = last
-                            , extension = ""
-                            }
+                    fromPosixString last
             in
             Just
                 { path

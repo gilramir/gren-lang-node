@@ -13,8 +13,13 @@ function parse(pathMod, build, str) {
     ? result.dir.substring(root.length)
     : result.dir;
 
-  if (str.startsWith(`.${path.sep}`)) {
-    dirStr = `.${path.sep}` + dirStr;
+  // A leading `./` is kept as a `.` directory, read with the format's own
+  // separators (`.\` or `./` for Win32, `./` for POSIX). It was the host's,
+  // so each format answered differently on Linux and on Windows (node#81;
+  // geng-lang releasing.md RL20, row 04).
+  const dotPrefix = pathMod === path.win32 ? /^\.[\\/]/ : /^\.\//;
+  if (dotPrefix.test(str)) {
+    dirStr = `.${pathMod.sep}` + dirStr;
   }
 
   const filename =
@@ -57,9 +62,12 @@ function toPosix(root, directory, filename, extension) {
   if (isEmpty(root, directory, filename, extension)) {
     return ".";
   }
-  if (root !== "" && root !== "/") {
-    root = "/";
-  }
+  // A Windows root is kept, its separators written `/`: `C:\` is `C:/`,
+  // `\\server\share\` is `//server/share/`, `\\.\nul` is `//./nul`, and a
+  // drive-relative `C:` stays `C:`. It was replaced by `/`, which named
+  // another file on another drive or share, and made `devNull` `/` (node#83;
+  // geng-lang releasing.md RL20, row 10).
+  root = root.replace(/\\/g, "/");
   return format(path.posix, root, directory, filename, extension);
 }
 
