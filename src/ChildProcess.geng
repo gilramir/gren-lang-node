@@ -11,6 +11,8 @@ module ChildProcess exposing
     --
     , SuccessfulRun
     , FailedRun (..)
+    , ProgramEnding (..)
+    , describeEnding
     , run
     --
     , SpawnOptions
@@ -37,7 +39,7 @@ This module allow you to spawn child processes.
 ## Running processes
 
 @docs RunOptions, defaultRunOptions, Shell, WorkingDirectory, EnvironmentVariables, RunDuration
-@docs run, SuccessfulRun, FailedRun
+@docs run, SuccessfulRun, FailedRun, ProgramEnding, describeEnding
 
 ## Spawning processes
 
@@ -179,7 +181,7 @@ type RunDuration
 
 Running a child process can either fail due to a system error, like the requested program not being
 installed, or due to an error in the program itself, like calling it with arguments it doesn't
-recognize.
+recognize. A `ProgramError` says how the program ended, and has what it wrote until then.
 -}
 type FailedRun
     = InitError
@@ -188,10 +190,29 @@ type FailedRun
         , errorCode : String
         }
     | ProgramError
-        { exitCode: Int
+        { ending : ProgramEnding
         , stdout : Bytes
         , stderr : Bytes
         }
+
+
+{-| How a program that was started ended, when it did not end well.
+
+  - `ExitedWith`: it ended by itself, with this status, which is not 0.
+  - `TimedOut`: it ran past `runDuration`, and was stopped.
+  - `KilledBy`: a signal ended it, named as the system names it (`"SIGKILL"`),
+    and not one this run sent.
+  - `WroteTooMuch`: it wrote more than `maximumBytesWrittenToStreams`, and was
+    stopped; what it wrote is cut at the limit.
+
+Each of the last three was a `ProgramError` with an `exitCode` of -1, and
+output cut at the limit looked like a program that failed (node#75).
+-}
+type ProgramEnding
+    = ExitedWith Int
+    | TimedOut
+    | KilledBy String
+    | WroteTooMuch
 
 
 {-| Return value when a process terminates without error
@@ -242,7 +263,7 @@ run _ program arguments opts =
     in
     runWith
         (\stdout stderr -> { stdout = stdout, stderr = stderr })
-        (\exitCode stdout stderr -> ProgramError { exitCode = exitCode, stdout = stdout, stderr = stderr })
+        (\kind code signal stdout stderr -> ProgramError { ending = programEnding kind code signal, stdout = stdout, stderr = stderr })
         (\failedProgram failedArguments errorCode -> InitError { program = failedProgram, arguments = failedArguments, errorCode = errorCode })
         program
         arguments
@@ -263,10 +284,53 @@ run _ program arguments opts =
         )
 
 
+{-| How a program ended, as words to follow its name:
+
+    describeEnding (ExitedWith 2) == "exited with status 2"
+    describeEnding (KilledBy "SIGKILL") == "was ended by SIGKILL"
+
+-}
+describeEnding : ProgramEnding -> String
+describeEnding ending =
+    when ending is
+        ExitedWith code ->
+            "exited with status " ++ String.fromInt code
+
+        TimedOut ->
+            "ran past its time limit, and was stopped"
+
+        KilledBy "" ->
+            "was ended by a signal"
+
+        KilledBy signal ->
+            "was ended by " ++ signal
+
+        WroteTooMuch ->
+            "wrote more than its output limit, and was stopped"
+
+
+{-| The extern's ending: 0 exited with the code, 1 timed out, 2 a signal, 3
+too much output. -}
+programEnding : Int -> Int -> String -> ProgramEnding
+programEnding kind code signal =
+    when kind is
+        1 ->
+            TimedOut
+
+        2 ->
+            KilledBy signal
+
+        3 ->
+            WroteTooMuch
+
+        _ ->
+            ExitedWith code
+
+
 @extern(js, "ChildProcess", "run")
 runWith :
     (Bytes -> Bytes -> success)
-    -> (Int -> Bytes -> Bytes -> error)
+    -> (Int -> Int -> String -> Bytes -> Bytes -> error)
     -> (String -> Array String -> String -> error)
     -> String
     -> Array String

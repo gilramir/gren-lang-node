@@ -158,14 +158,24 @@ function run(
       succeed(makeSuccess(toBytes(stdout), toBytes(stderr)));
     } else if (typeof err.errno === "undefined") {
       // errno only exists on system errors, so the program was run. Its exit
-      // code is a number only when it exited: a timeout or a signal leaves
-      // `null`, and too much output leaves the string
-      // ERR_CHILD_PROCESS_STDIO_MAXBUFFER. The kernel passed either on into an
-      // `Int`; -1 is what `spawn` already reports for a process that has no
-      // exit code to give (m1b-extern.md §H16).
+      // code is a number only when it exited. Too much output leaves the
+      // string ERR_CHILD_PROCESS_STDIO_MAXBUFFER; node's own kill, the
+      // timeout's, sets `killed`; any other signal only `signal`. Each was
+      // an exit code of -1, and a cut output looked like a failed program
+      // (node#75; geng-lang gren-open-issues.md §GI11, Dnene132).
+      var kind =
+        err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+          ? 3
+          : err.killed
+            ? 1
+            : typeof err.code === "number"
+              ? 0
+              : 2;
       fail(
         makeProgramError(
+          kind,
           typeof err.code === "number" ? err.code : -1,
+          typeof err.signal === "string" ? err.signal : "",
           toBytes(stdout),
           toBytes(stderr),
         ),

@@ -43,11 +43,11 @@ describe("ChildProcess", () => {
 
   it("Timeout", async () => {
     const { stdout } = await run("Timeout");
-    assert.equal(stdout.trim(), "Error: -1");
+    assert.equal(stdout.trim(), "Error: it ran past its time limit, and was stopped");
   });
 
   it("Max bytes", async () => {
     const { stdout } = await run("MaxBytes");
-    assert.equal(stdout.trim(), "Error: -1");
+    assert.equal(stdout.trim(), "Error: it wrote more than its output limit, and was stopped");
   });
 });

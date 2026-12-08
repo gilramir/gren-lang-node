@@ -88,4 +88,11 @@ exitCodeOf env err =
             Stream.Log.line env.stdout inerr.errorCode
 
         ChildProcess.ProgramError perr ->
-            Stream.Log.line env.stdout ("Error: " ++ String.fromInt perr.exitCode)
+            Stream.Log.line env.stdout
+                (when perr.ending is
+                    ChildProcess.ExitedWith code ->
+                        "Error: " ++ String.fromInt code
+
+                    _ ->
+                        "Error: it " ++ ChildProcess.describeEnding perr.ending
+                )
