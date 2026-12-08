@@ -156,11 +156,15 @@ suites =
                             , filename = "file"
                             , extension = ""
                             }
-                , pure "paths are normalized, leading . is ignored" <| \{} ->
+                -- A leading .\ is kept as a . directory, as fromPosixString
+                -- keeps ./, on every host: this asked for it to be dropped,
+                -- which only a Linux host did (node#81; geng-lang
+                -- releasing.md RL20, row 04).
+                , pure "paths are normalized, leading . is kept" <| \{} ->
                     Path.fromWin32String ".\\file"
                         |> Expect.equal
                             { root = ""
-                            , directory = []
+                            , directory = [ "." ]
                             , filename = "file"
                             , extension = ""
                             }
@@ -252,7 +256,10 @@ suites =
                         path =
                             Path.fromWin32String pathStr
                     in
-                    Expect.equal "/some/specific/file.md" (Path.toPosixString path)
+                    -- The drive is kept, written with /: a / root names
+                    -- another file (node#83; geng-lang releasing.md RL20,
+                    -- row 10).
+                    Expect.equal "C:/some/specific/file.md" (Path.toPosixString path)
                 ]
             , group "filenameWithExtension"
                 [ pure "Returns the filename with extension" <| \{} ->
