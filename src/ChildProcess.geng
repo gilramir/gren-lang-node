@@ -127,6 +127,12 @@ Windows PowerShell 5.1 passes a `"` inside an argument, or a `\` ending one
 that holds a space, to a program wrongly (fixed in PowerShell 7.3); the
 argument is still never a command, but use `NoShell` where its exact text
 matters.
+On Windows, `NoShell` cannot run a batch file, a `.cmd` or `.bat`: node
+refuses one (the task fails with `InitError` and `EINVAL`), and so does
+Windows itself without `cmd.exe`. `npm`, `npx` and many other installed tools
+are batch files. Run one with `DefaultShell`, which finds it as `cmd` does,
+through `PATH` and `PATHEXT`; its arguments are escaped for `cmd` twice, since
+a batch file reads them a second time, so they are still never a command.
 -}
 type Shell
     = NoShell
