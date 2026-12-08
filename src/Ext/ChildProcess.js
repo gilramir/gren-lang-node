@@ -130,14 +130,24 @@ function run(
 
   var subProc;
 
-  if (shell) {
-    subProc = childProcess.execFile(
-      commandLine(program, args, shell),
-      cmdOptions,
-      cmdCallback,
-    );
-  } else {
-    subProc = childProcess.execFile(program, args, cmdOptions, cmdCallback);
+  // Node throws, rather than calling back, for what it refuses before it
+  // starts anything: a NUL in an argument, a maxBuffer out of range, and on
+  // Windows a .cmd or .bat run without a shell (EINVAL). That is the task's
+  // InitError, as it is `spawn`'s, not the end of the program (node#80;
+  // geng-lang releasing.md RL20, row 01).
+  try {
+    if (shell) {
+      subProc = childProcess.execFile(
+        commandLine(program, args, shell),
+        cmdOptions,
+        cmdCallback,
+      );
+    } else {
+      subProc = childProcess.execFile(program, args, cmdOptions, cmdCallback);
+    }
+  } catch (e) {
+    fail(makeInitError(program, args, e.code || ""));
+    return function () {};
   }
 
   return function () {
