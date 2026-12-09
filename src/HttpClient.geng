@@ -615,6 +615,9 @@ errorFromHost kind detail =
         "UNEXPECTED_BODY" ->
             UnexpectedResponseBody detail
 
+        "NETWORK" ->
+            NetworkError detail
+
         _ ->
             UnknownError detail
 
@@ -715,6 +718,8 @@ type alias Response data =
 * BadHeaders: The request headers are invalid. Make sure you only use characters in the latin-1 character set.
 * BadStatus: The status code indicates that the response didn't go well. The [Response](#Response) is attached.
 * Timeout: The request timed out. The server didn't respond as quickly as you expected it would.
+* NetworkError: No answer came: the connection was refused or dropped, or the host is not known. This holds the
+method, the URL and why, as `fetch` and the system put it (`ECONNREFUSED`, `ENOTFOUND`, ...).
 * UnknownError: We don't know what went wrong. You should probably report this if you see it in the wild.
 -}
 type Error
@@ -723,6 +728,7 @@ type Error
     | BadStatus (Response Bytes)
     | UnexpectedResponseBody String
     | Timeout
+    | NetworkError String
     | UnknownError String
 
 
@@ -745,6 +751,9 @@ errorToString err =
 
         UnexpectedResponseBody message ->
             "Unexpected response body: " ++ message
+
+        NetworkError message ->
+            "Network error: " ++ message
 
         UnknownError debugStr ->
             "Unknown error: " ++ debugStr

@@ -162,6 +162,12 @@ function request(
         // fetch throws a TypeError whose cause holds the code, so this was
         // never reached and a bad URL was an UnknownError (RL20, row 16).
         return () => failWith(makeError("BAD_URL", url));
+      } else if (e && e.name === "TypeError" && e.message === "fetch failed") {
+        // undici's word for a request that got no answer; its cause says why
+        // (geng-lang browser.md §BR18, Dnene143).
+        return () => failWith(
+          makeError("NETWORK", method + " " + url + ": fetch failed" + causeOf(e)),
+        );
       } else {
         return () => failWith(
           makeError("UNKNOWN", "problem with request: " + e.message + causeOf(e)),
