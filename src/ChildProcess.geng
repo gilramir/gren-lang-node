@@ -198,7 +198,8 @@ type FailedRun
 
 {-| How a program that was started ended, when it did not end well.
 
-  - `ExitedWith`: it ended by itself, with this status, which is not 0.
+  - `ExitedWith`: it ended by itself, with this status. A failed [run](#run)
+    never has 0 here; [waitForExit](#waitForExit) may.
   - `TimedOut`: it ran past `runDuration`, and was stopped.
   - `KilledBy`: a signal ended it, named as the system names it (`"SIGKILL"`),
     and not one this run sent.
@@ -519,14 +520,28 @@ streams (Child child) =
     child.streams
 
 
-{-| Wait for a process to exit, and answer its exit code. A process that has
-already exited answers at once, and waiting twice answers the same code. A
-process that ends without an exit code of its own, because a signal ended it or
-it ran past its `runDuration`, answers -1, as [run](#run) does.
+{-| Wait for a process to exit, and answer how it ended: `ExitedWith` its
+status, 0 included, or `KilledBy` the signal that ended it. A process that has
+already exited answers at once, and waiting twice answers the same.
+
+A process that its `runDuration` stopped ended by the signal node sent it, or by
+itself if it caught that signal: only [run](#run) says `TimedOut`. This was an
+`Int`, -1 for every signal (Dnene138).
 -}
-waitForExit : Child -> Task x Int
+waitForExit : Child -> Task x ProgramEnding
 waitForExit (Child child) =
-    waitForExitWith child.handle
+    waitForExitWith spawnEnding child.handle
+
+
+{-| The ending of a spawned process, from node's `exit` event: its code, or the
+signal that ended it. -}
+spawnEnding : Int -> String -> ProgramEnding
+spawnEnding code signal =
+    if signal == "" then
+        ExitedWith code
+
+    else
+        KilledBy signal
 
 
 {-| Ask a process to terminate, with node's default signal. A process that has
@@ -556,7 +571,7 @@ spawnWith :
 
 
 @extern(js, "ChildProcess", "waitForExit")
-waitForExitWith : Handle -> Task x Int
+waitForExitWith : (Int -> String -> ending) -> Handle -> Task x ending
 
 
 @extern(js, "ChildProcess", "kill")

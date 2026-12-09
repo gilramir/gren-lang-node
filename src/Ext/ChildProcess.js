@@ -269,7 +269,7 @@ function spawn(
     return;
   }
 
-  var child = { subproc: subproc, exitCode: null, waiting: [] };
+  var child = { subproc: subproc, ended: null, waiting: [] };
   var started = false;
 
   subproc.on("spawn", function () {
@@ -296,26 +296,34 @@ function spawn(
     }
   });
 
-  subproc.on("exit", function (code) {
-    child.exitCode = typeof code === "number" ? code : -1;
+  // How it ended, as node says it: a code, or the signal that ended it
+  // (Dnene138). `waitForExit` hands both to the Geng side.
+  subproc.on("exit", function (code, signal) {
+    child.ended = {
+      code: typeof code === "number" ? code : -1,
+      signal: typeof signal === "string" ? signal : "",
+    };
     var waiting = child.waiting;
     child.waiting = [];
     waiting.forEach(function (answer) {
-      answer(child.exitCode);
+      answer(child.ended);
     });
   });
 }
 
-function waitForExit(child, succeed, fail) {
-  if (child.exitCode !== null) {
-    succeed(child.exitCode);
+function waitForExit(ending, child, succeed, fail) {
+  var answer = function (ended) {
+    succeed(ending(ended.code, ended.signal));
+  };
+  if (child.ended !== null) {
+    answer(child.ended);
   } else {
-    child.waiting.push(succeed);
+    child.waiting.push(answer);
   }
 }
 
 function kill(child, succeed, fail) {
-  if (child.exitCode === null) {
+  if (child.ended === null) {
     child.subproc.kill();
   }
   succeed();
