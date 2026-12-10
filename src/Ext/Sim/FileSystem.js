@@ -8,7 +8,9 @@
 // a real disk. Failures carry node's codes and messages, so a program's error
 // handling sees what it would. Paths, file handles, links, modes, times and
 // streams of a file are here (§SM15, §SM18); ownership and watching are not,
-// and a program that reaches one is refused when it is built.
+// and a program that reaches one is refused when it is built. While a run may
+// have a fault, an operation may fail as the real one can, leaving what the
+// real one leaves (§SM21).
 
 var simHome = "/home/simulation";
 var simCwd = "/home/simulation/work";
@@ -90,7 +92,54 @@ var simTexts = {
   EBADF: "bad file descriptor",
   ELOOP: "too many symbolic links encountered",
   EPERM: "operation not permitted",
+  EIO: "i/o error",
+  ENOSPC: "no space left on device",
+  EMFILE: "too many open files",
 };
+
+// FAULTS (§SM21)
+
+// How each operation fails when a fault is chosen for it: node's code and the
+// call it names. A read fails with EIO, a call that takes space with ENOSPC,
+// an open with EMFILE. A fault does nothing, except where the real failure
+// leaves something done (`partial` in `simOperation`): a writeFile empties the
+// file before it writes, and a close lets go of the descriptor whether or not
+// it answers an error, as Linux's does.
+var simFaultCalls = {
+  readFile: ["EIO", "read"],
+  writeFile: ["ENOSPC", "write"],
+  appendFile: ["ENOSPC", "write"],
+  access: ["EIO", "access"],
+  remove: ["EIO", "rm"],
+  unlink: ["EIO", "unlink"],
+  makeDirectory: ["ENOSPC", "mkdir"],
+  listDirectory: ["EIO", "scandir"],
+  realPath: ["EIO", "realpath"],
+  makeTempDirectory: ["ENOSPC", "mkdtemp"],
+  move: ["EIO", "rename"],
+  copyFile: ["ENOSPC", "copyfile"],
+  truncate: ["EIO", "ftruncate"],
+  metadata: ["EIO", "stat"],
+  changeAccess: ["EIO", "chmod"],
+  changeTimes: ["EIO", "utime"],
+  hardLink: ["ENOSPC", "link"],
+  softLink: ["ENOSPC", "symlink"],
+  readLink: ["EIO", "readlink"],
+  open: ["EMFILE", "open"],
+  close: ["EIO", "close"],
+  read: ["EIO", "read"],
+  write: ["ENOSPC", "write"],
+  sync: ["EIO", "fsync"],
+};
+
+// The error a fault in `label` answers; a call on a handle names no path, as
+// node's do not, and neither do writeFile's and readFile's, which fail in the
+// write or read after the open.
+function simFaultError(label, pathString) {
+  var call = simFaultCalls[label];
+  var named = !pathString.startsWith("fd ") && label !== "readFile" && label !== "writeFile" && label !== "appendFile";
+  return new SimError(call[0], simTexts[call[0]], call[1], named ? pathString : null);
+}
 
 function simFail(code, syscall, pathString, second) {
   throw new SimError(code, simTexts[code] || code, syscall, pathString, second);
@@ -137,10 +186,24 @@ function simTouch(node) {
 }
 
 // An operation as an event: it takes effect when it fires, and answers then.
-function simOperation(label, pathString, run, succeed, fail, makeError) {
+// While the run may have a fault, it may fail instead (§SM21), doing only
+// `partial`, what the real call has done by the time it fails.
+function simOperation(label, pathString, run, succeed, fail, makeError, partial) {
   return _GengSim.at(
     0,
     function () {
+      if (_GengSim.fault("FileSystem." + label + " " + JSON.stringify(pathString))) {
+        if (partial !== undefined) {
+          try {
+            partial();
+          } catch (e) {
+            if (!(e && e.simulated)) throw e;
+          }
+        }
+        var error = simFaultError(label, pathString);
+        fail(makeError(error.code, error.message));
+        return;
+      }
       var result;
       try {
         result = run();
@@ -171,18 +234,29 @@ function readFile(makeError, pathString, succeed, fail) {
   }, succeed, fail, makeError);
 }
 
+// The file a write opens: made when it is not there, emptied when the write
+// replaces it.
+function simOpenForWrite(pathString, append) {
+  var found = simLookup(pathString, "open");
+  if (found.parent === null) simFail("EISDIR", "open", pathString);
+  if (found.parent.kind !== "dir") simFail("ENOTDIR", "open", pathString);
+  var node = found.node;
+  if (node !== null && node.kind === "dir") simFail("EISDIR", "open", pathString);
+  if (node === null) {
+    node = simNode("file");
+    found.parent.entries.set(found.name, node);
+    simTouch(found.parent);
+  }
+  if (!append) {
+    node.bytes = new Uint8Array(0);
+    simTouch(node);
+  }
+  return node;
+}
+
 function simWrite(label, pathString, data, append, succeed, fail, makeError) {
   return simOperation(label, pathString, function () {
-    var found = simLookup(pathString, "open");
-    if (found.parent === null) simFail("EISDIR", "open", pathString);
-    if (found.parent.kind !== "dir") simFail("ENOTDIR", "open", pathString);
-    var node = found.node;
-    if (node !== null && node.kind === "dir") simFail("EISDIR", "open", pathString);
-    if (node === null) {
-      node = simNode("file");
-      found.parent.entries.set(found.name, node);
-      simTouch(found.parent);
-    }
+    var node = simOpenForWrite(pathString, append);
     var bytes = new Uint8Array(data.byteLength === undefined ? data.length : data.byteLength);
     bytes.set(new Uint8Array(data.buffer || data, data.byteOffset || 0, bytes.length));
     if (append) {
@@ -194,7 +268,11 @@ function simWrite(label, pathString, data, append, succeed, fail, makeError) {
       node.bytes = bytes;
     }
     simTouch(node);
-  }, succeed, fail, makeError);
+  }, succeed, fail, makeError, function () {
+    // A fault comes in the write, after the open: the file is there, and a
+    // writeFile has emptied it.
+    simOpenForWrite(pathString, append);
+  });
 }
 
 function writeFile(makeError, data, pathString, succeed, fail) {
@@ -487,7 +565,10 @@ function close(makeError, fd, succeed, fail) {
   return simOperation("close", "fd " + fd, function () {
     simHandle(fd, "close");
     simHandles.delete(fd);
-  }, function () { succeed(); }, fail, makeError);
+  }, function () { succeed(); }, fail, makeError, function () {
+    // Linux lets go of the descriptor whether or not close answers an error.
+    simHandles.delete(fd);
+  });
 }
 
 // From `offset`, `length` bytes, or to the end when it is negative.
@@ -597,6 +678,10 @@ function readFileStream(makeError, start, end, pathString, succeed, fail) {
         readable.close();
         return;
       }
+      if (_GengSim.fault("FileSystem.readFileStream " + JSON.stringify(pathString) + " at " + at)) {
+        readable.error(new SimError("EIO", simTexts.EIO, "read", null));
+        return;
+      }
       readable.push(bytes.slice(at, at + 65536));
       at += 65536;
     }
@@ -613,6 +698,10 @@ function writeFileStream(makeError, pos, pathString, succeed, fail) {
   var written = 0;
   var writable = new _GengSim.streams.Writable(1, {
     write: function (chunk, ok, failed) {
+      if (_GengSim.fault("FileSystem.writeFileStream " + JSON.stringify(pathString) + " at " + at)) {
+        failed(new SimError("ENOSPC", simTexts.ENOSPC, "write", null));
+        return;
+      }
       var bytes = simCopy(chunk);
       simWriteAt(node, pos === -1 ? node.bytes.length : at, bytes);
       at += bytes.length;

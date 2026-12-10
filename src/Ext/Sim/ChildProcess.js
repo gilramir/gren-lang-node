@@ -9,7 +9,8 @@
 // as /bin/sh does. A run outside `Simulation.run`, with no stand-ins given at
 // all, stops with a message saying so. A piped child's output comes out on its
 // streams when it ends, and one that reads its input ends its time after that
-// input is closed (§SM18).
+// input is closed (§SM18). While a run may have a fault, a child may not
+// start (§SM21).
 
 var simEmpty = new Uint8Array(0);
 
@@ -61,6 +62,12 @@ function simDirectory(inheritCwd, cwd) {
   return cwd.charAt(0) === "/" ? cwd : "/home/simulation/work/" + cwd;
 }
 
+// A child that does not start, from a fault (§SM21): node's spawn fails with
+// EAGAIN when the system has no room for another process.
+function simNoStart(label, failed) {
+  return _GengSim.at(0, failed, label + " does not start (EAGAIN)");
+}
+
 function simHasNul(program, args) {
   return program.indexOf("\0") >= 0 || args.some(function (a) { return a.indexOf("\0") >= 0; });
 }
@@ -96,6 +103,7 @@ function run(
     }, "ChildProcess.run " + JSON.stringify(program) + " is not found");
   }
   var label = "ChildProcess.run " + JSON.stringify(program);
+  if (_GengSim.fault(label)) return simNoStart(label, function () { fail(makeInitError(program, args, "EAGAIN")); });
   var started = _GengSim.now();
   var cancel = null;
   var cancelled = false;
@@ -165,6 +173,7 @@ function spawn(
       fail(makeError(program, args, "ENOENT"));
     }, label + " is not found");
   }
+  if (_GengSim.fault(label)) return simNoStart(label, function () { fail(makeError(program, args, "EAGAIN")); });
   var child = { ended: null, waiting: [], stop: null, pipes: null, finishing: false, killed: false };
   var piped = kind === 1;
   var input = [];
