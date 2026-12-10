@@ -259,11 +259,16 @@ function makeDirectory(makeError, recursive, pathString, succeed, fail) {
   }, function () { succeed(); }, fail, makeError);
 }
 
+// node lists a directory in the file system's order, which is neither sorted
+// nor the same on every machine, so a program that depends on it works on one
+// and not another. A listing of two or more is in name order or its reverse,
+// a choice, which the search explores (§SM19).
 function listDirectory(build, makeError, pathString, succeed, fail) {
   return simOperation("listDirectory", pathString, function () {
     var node = simExisting(pathString, "scandir").node;
     if (node.kind !== "dir") simFail("ENOTDIR", "scandir", pathString);
     var names = Array.from(node.entries.keys()).sort();
+    if (names.length > 1 && _GengSim.choose(2) === 1) names.reverse();
     return build(names, names.map(function (n) { return simKind(node.entries.get(n)); }));
   }, succeed, fail, makeError);
 }
