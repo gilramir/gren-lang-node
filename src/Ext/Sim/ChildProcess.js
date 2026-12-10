@@ -54,6 +54,13 @@ function simNotFound(program) {
   };
 }
 
+// The directory a child runs in: the program's own, which the simulated
+// file system's is, or the one it is given, made absolute from that.
+function simDirectory(inheritCwd, cwd) {
+  if (inheritCwd || cwd === "") return "/home/simulation/work";
+  return cwd.charAt(0) === "/" ? cwd : "/home/simulation/work/" + cwd;
+}
+
 function simHasNul(program, args) {
   return program.indexOf("\0") >= 0 || args.some(function (a) { return a.indexOf("\0") >= 0; });
 }
@@ -88,22 +95,37 @@ function run(
       fail(makeInitError(program, args, "ENOENT"));
     }, "ChildProcess.run " + JSON.stringify(program) + " is not found");
   }
-  var ran = found === null ? simNotFound(program) : found.run(found.args, simEmpty);
   var label = "ChildProcess.run " + JSON.stringify(program);
-  if (runDuration > 0 && ran.milliseconds > runDuration) {
-    return _GengSim.timer(runDuration, function () {
-      fail(makeProgramError(1, -1, "SIGTERM", simEmpty, simEmpty));
-    }, label + " is killed at its " + runDuration + " ms");
-  }
-  return _GengSim.timer(ran.milliseconds, function () {
-    if (ran.output.length > maxBuffer || ran.errors.length > maxBuffer) {
-      fail(makeProgramError(3, -1, "SIGTERM", ran.output.slice(0, maxBuffer), ran.errors.slice(0, maxBuffer)));
-    } else if (ran.exitCode === 0) {
-      succeed(makeSuccess(ran.output, ran.errors));
-    } else {
-      fail(makeProgramError(0, ran.exitCode, "", ran.output, ran.errors));
+  var started = _GengSim.now();
+  var cancel = null;
+  var cancelled = false;
+  // A stand-in that is a task answers later, after its own virtual time; the
+  // run's time limit counts that too.
+  var ended = function (ran) {
+    if (cancelled) return;
+    var spent = _GengSim.now() - started;
+    if (runDuration > 0 && spent + ran.milliseconds > runDuration) {
+      cancel = _GengSim.timer(Math.max(0, runDuration - spent), function () {
+        fail(makeProgramError(1, -1, "SIGTERM", simEmpty, simEmpty));
+      }, label + " is killed at its " + runDuration + " ms");
+      return;
     }
-  }, label + " exits " + ran.exitCode + " after " + ran.milliseconds + " ms");
+    cancel = _GengSim.timer(ran.milliseconds, function () {
+      if (ran.output.length > maxBuffer || ran.errors.length > maxBuffer) {
+        fail(makeProgramError(3, -1, "SIGTERM", ran.output.slice(0, maxBuffer), ran.errors.slice(0, maxBuffer)));
+      } else if (ran.exitCode === 0) {
+        succeed(makeSuccess(ran.output, ran.errors));
+      } else {
+        fail(makeProgramError(0, ran.exitCode, "", ran.output, ran.errors));
+      }
+    }, label + " exits " + ran.exitCode + " after " + ran.milliseconds + " ms");
+  };
+  if (found === null) ended(simNotFound(program));
+  else found.run(found.args, simEmpty, ended, simDirectory(inheritCwd, cwd));
+  return function () {
+    cancelled = true;
+    if (cancel !== null) cancel();
+  };
 }
 
 // SPAWN
@@ -170,11 +192,17 @@ function spawn(
     }, killedAt ? label + " is killed at its " + runDuration + " ms" : label + " exits " + ran.exitCode + " after " + ran.milliseconds + " ms");
   };
   var reads = piped && found !== null && found.run.takesInput;
+  // The stand-in, with all that was written to the child: `finish` is called
+  // with how it ended, at once or, for a task, when the task ends (§SM20).
   var run = function () {
     var bytes = new Uint8Array(input.reduce(function (n, b) { return n + b.length; }, 0));
     var at = 0;
     input.forEach(function (b) { bytes.set(b, at); at += b.length; });
-    return found === null ? simNotFound(program) : found.run(found.args, bytes);
+    child.finishing = true;
+    if (found === null) finish(simNotFound(program));
+    else found.run(found.args, bytes, function (ran) {
+      if (child.ended === null && !child.killed) finish(ran);
+    }, simDirectory(inheritCwd, cwd));
   };
   if (piped) {
     var streams = _GengSim.streams;
@@ -186,7 +214,7 @@ function spawn(
         },
         close: function (ok) {
           ok();
-          if (reads && child.ended === null && !child.finishing && !child.killed) finish(run());
+          if (reads && child.ended === null && !child.finishing && !child.killed) run();
         },
         abort: function () {},
       }),
@@ -196,7 +224,7 @@ function spawn(
   }
   _GengSim.at(0, function () {
     started = _GengSim.now();
-    if (!reads) finish(run());
+    if (!reads) run();
     else if (runDuration > 0) {
       child.stop = _GengSim.timer(runDuration, function () {
         simEnd(child, -1, "SIGTERM");
