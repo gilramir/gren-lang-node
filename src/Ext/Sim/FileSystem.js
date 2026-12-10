@@ -43,6 +43,77 @@ simMakeDirs(simTmp);
 simMakeDirs("/dev");
 simRoot.entries.get("dev").entries.set("null", simNode("file"));
 
+// SEEDED FILES (§SM23, Dgmk67): a simulation may start with a host
+// directory's files in a simulated one (`Simulation.withFiles`). The host's
+// tree is read once in the process that runs the simulation, the first time a
+// run asks for it, and each run is given a copy of its own, so that runs
+// repeat while the host directory does not change. Files, directories and
+// symbolic links are copied, with their permissions; their times are the
+// run's start, as a node made in the run has; anything else is left out.
+function simHostTree(host) {
+  var cache = globalThis.__gengSimHostTrees || (globalThis.__gengSimHostTrees = new Map());
+  var fs = require("node:fs");
+  var path = require("node:path");
+  var absolute = path.resolve(host);
+  if (cache.has(absolute)) return cache.get(absolute);
+  // The directory itself may be a link to one; what is in it is copied as it is.
+  var root = fs.realpathSync(absolute);
+  var read = function (p) {
+    var st = fs.lstatSync(p);
+    if (st.isSymbolicLink()) return { kind: "link", mode: 0o777, target: fs.readlinkSync(p) };
+    if (st.isDirectory()) {
+      return {
+        kind: "dir",
+        mode: st.mode & 0o777,
+        entries: fs.readdirSync(p).sort().map(function (name) { return [name, read(path.join(p, name))]; })
+          .filter(function (entry) { return entry[1] !== null; }),
+      };
+    }
+    if (st.isFile()) {
+      var b = fs.readFileSync(p);
+      return { kind: "file", mode: st.mode & 0o777, bytes: new Uint8Array(b.buffer, b.byteOffset, b.byteLength) };
+    }
+    return null;
+  };
+  var tree = read(root);
+  if (tree === null || tree.kind !== "dir") throw new Error(absolute + " is not a directory");
+  cache.set(absolute, tree);
+  return tree;
+}
+
+function simPlant(tree) {
+  var node = simNode(tree.kind);
+  node.mode = tree.mode;
+  if (tree.kind === "file") node.bytes = tree.bytes.slice();
+  else if (tree.kind === "link") node.target = tree.target;
+  else tree.entries.forEach(function (entry) { node.entries.set(entry[0], simPlant(entry[1])); });
+  return node;
+}
+
+// The host directory's files put in the simulated one, made with its parents
+// if need be; what is there already of the same name is replaced. Null, or
+// why it could not be done.
+_GengSim.seedFiles = function (host, simulated) {
+  var tree;
+  try {
+    tree = simHostTree(host);
+  } catch (e) {
+    return "the files of " + host + " could not be read: " + ((e && e.message) || e);
+  }
+  var parts = simParts(simulated);
+  var node = simRoot;
+  for (var i = 0; i < parts.length; i++) {
+    var next = node.entries.get(parts[i]);
+    if (next === undefined || next.kind !== "dir") {
+      next = simNode("dir");
+      node.entries.set(parts[i], next);
+    }
+    node = next;
+  }
+  tree.entries.forEach(function (entry) { node.entries.set(entry[0], simPlant(entry[1])); });
+  return null;
+};
+
 // The absolute form of a path, with `.` and `..` resolved, as a list of names.
 function simParts(pathString) {
   return simResolve(pathString.startsWith("/") ? [] : simParts0(simCwd), pathString);

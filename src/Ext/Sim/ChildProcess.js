@@ -11,6 +11,11 @@
 // streams when it ends, and one that reads its input ends its time after that
 // input is closed (§SM18). While a run may have a fault, a child may not
 // start (§SM21).
+//
+// A stand-in is given the child's environment, and one that talks (§SM23,
+// Dgmk67) is given streams as well and runs from the start: its input is
+// what the program writes to the child, as it writes it, and what it writes
+// comes out where the child's output goes, as it writes it.
 
 var simEmpty = new Uint8Array(0);
 
@@ -66,6 +71,57 @@ function simDirectory(inheritCwd, cwd) {
 // EAGAIN when the system has no room for another process.
 function simNoStart(label, failed) {
   return _GengSim.at(0, failed, label + " does not start (EAGAIN)");
+}
+
+// The environment a child is started with: the program's own, that with the
+// variables given, or only those, as node's spawn takes `env`.
+function simChildEnvironment(envOption, envKeys, envValues) {
+  var given = {};
+  for (var i = 0; i < envKeys.length; i++) given[envKeys[i]] = envValues[i];
+  if (envOption === 0) return _GengSim.environment();
+  if (envOption === 1) return Object.assign(_GengSim.environment(), given);
+  return given;
+}
+
+function simConcat(chunks) {
+  var bytes = new Uint8Array(chunks.reduce(function (n, b) { return n + b.length; }, 0));
+  var at = 0;
+  chunks.forEach(function (b) { bytes.set(b, at); at += b.length; });
+  return bytes;
+}
+
+// A stand-in's streams (§SM23): its input, which the caller pushes to and
+// closes, and its output and errors, each a writable whose chunks go to the
+// function given, as they are written. Null in a program without the stream
+// package, whose stand-ins cannot talk.
+function simStandInStreams(onOutput, onErrors) {
+  var streams = _GengSim.streams;
+  if (streams === undefined) return null;
+  var sink = function (to) {
+    return {
+      write: function (chunk, ok) {
+        to(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice());
+        ok();
+      },
+      close: function (ok) { ok(); },
+      abort: function () {},
+    };
+  };
+  return {
+    input: new streams.Readable(1),
+    output: new streams.Writable(1, sink(onOutput)),
+    errors: new streams.Writable(1, sink(onErrors)),
+  };
+}
+
+// Text on one of the engine's outputs, a character split across chunks kept
+// whole.
+function simTextTo(name) {
+  var decoder = new TextDecoder("utf-8");
+  return function (bytes) {
+    var text = decoder.decode(bytes, { stream: true });
+    if (text !== "") _GengSim.output(name, text);
+  };
 }
 
 function simHasNul(program, args) {
@@ -129,7 +185,21 @@ function run(
     }, label + " exits " + ran.exitCode + " after " + ran.milliseconds + " ms");
   };
   if (found === null) ended(simNotFound(program));
-  else found.run(found.args, simEmpty, ended, simDirectory(inheritCwd, cwd));
+  else {
+    // What a stand-in that talks writes is its output, before its Ran's.
+    var outs = [];
+    var errs = [];
+    var io = simStandInStreams(function (b) { outs.push(b); }, function (b) { errs.push(b); });
+    if (io !== null) io.input.close();
+    found.run(found.args, simEmpty, function (ran) {
+      ended({
+        exitCode: ran.exitCode,
+        output: simConcat(outs.concat([ran.output])),
+        errors: simConcat(errs.concat([ran.errors])),
+        milliseconds: ran.milliseconds,
+      });
+    }, simDirectory(inheritCwd, cwd), simChildEnvironment(envOption, envKeys, envValues), io);
+  }
   return function () {
     cancelled = true;
     if (cancel !== null) cancel();
@@ -200,29 +270,40 @@ function spawn(
       simEnd(child, ran.exitCode, "");
     }, killedAt ? label + " is killed at its " + runDuration + " ms" : label + " exits " + ran.exitCode + " after " + ran.milliseconds + " ms");
   };
-  var reads = piped && found !== null && found.run.takesInput;
+  var talks = found !== null && found.run.talks === true;
+  var reads = piped && found !== null && found.run.takesInput && !talks;
+  // A stand-in that talks writes where the child's output goes: its pipes,
+  // the program's own output, or nowhere.
+  var writesTo = function (name, pipe) {
+    if (piped) return function (b) { if (child.ended === null) child.pipes[pipe].push(b); };
+    if (kind === 0) return simTextTo(name);
+    return function () {};
+  };
+  var io = simStandInStreams(writesTo("stdout", "output"), writesTo("stderr", "errors"));
+  if (!piped && io !== null) io.input.close();
   // The stand-in, with all that was written to the child: `finish` is called
-  // with how it ended, at once or, for a task, when the task ends (§SM20).
+  // with how it ended, at once or, for a task, when the task ends (§SM20). One
+  // that talks is run at the start, and reads its input as it comes.
   var run = function () {
-    var bytes = new Uint8Array(input.reduce(function (n, b) { return n + b.length; }, 0));
-    var at = 0;
-    input.forEach(function (b) { bytes.set(b, at); at += b.length; });
     child.finishing = true;
     if (found === null) finish(simNotFound(program));
-    else found.run(found.args, bytes, function (ran) {
+    else found.run(found.args, simConcat(input), function (ran) {
       if (child.ended === null && !child.killed) finish(ran);
-    }, simDirectory(inheritCwd, cwd));
+    }, simDirectory(inheritCwd, cwd), simChildEnvironment(envOption, envKeys, envValues), io);
   };
   if (piped) {
     var streams = _GengSim.streams;
     child.pipes = {
       input: new streams.Writable(1, {
         write: function (chunk, ok) {
-          input.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice());
+          var bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice();
+          if (talks && io !== null) io.input.push(bytes);
+          else input.push(bytes);
           ok();
         },
         close: function (ok) {
           ok();
+          if (talks && io !== null) io.input.close();
           if (reads && child.ended === null && !child.finishing && !child.killed) run();
         },
         abort: function () {},

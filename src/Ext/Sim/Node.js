@@ -17,14 +17,7 @@ function simSetting(name, fallback) {
 }
 
 function simEnvironment() {
-  return simSetting("environment", {
-    HOME: "/home/simulation",
-    LANG: "C.UTF-8",
-    PATH: "/usr/local/bin:/usr/bin:/bin",
-    PWD: "/home/simulation/work",
-    SHELL: "/bin/sh",
-    USER: "simulation",
-  });
+  return _GengSim.environment();
 }
 
 // A writable whose bytes are text on one of the engine's outputs. A chunk
