@@ -7,8 +7,9 @@
 // A program without a stand-in is not installed: without a shell it fails to
 // start (ENOENT), and under one the shell says it is not found and exits 127,
 // as /bin/sh does. A run outside `Simulation.run`, with no stand-ins given at
-// all, stops with a message saying so. A piped child is not simulated, since
-// streams are not yet.
+// all, stops with a message saying so. A piped child's output comes out on its
+// streams when it ends, and one that reads its input ends its time after that
+// input is closed (§SM18).
 
 var simEmpty = new Uint8Array(0);
 
@@ -87,7 +88,7 @@ function run(
       fail(makeInitError(program, args, "ENOENT"));
     }, "ChildProcess.run " + JSON.stringify(program) + " is not found");
   }
-  var ran = found === null ? simNotFound(program) : found.run(found.args);
+  var ran = found === null ? simNotFound(program) : found.run(found.args, simEmpty);
   var label = "ChildProcess.run " + JSON.stringify(program);
   if (runDuration > 0 && ran.milliseconds > runDuration) {
     return _GengSim.timer(runDuration, function () {
@@ -108,8 +109,10 @@ function run(
 // SPAWN
 
 // A child is how it ended, once it has, the tasks waiting for that, and how
-// to stop its end from coming. Its output, when it inherits the program's,
-// is written when it ends.
+// to stop its end from coming. Its output, when it inherits the program's, is
+// written when it ends; when its streams are piped, it comes out on them then,
+// and they close. A stand-in that reads its input is run when the child's
+// input is closed, with all that was written to it.
 function spawn(
   build,
   makeError,
@@ -129,11 +132,6 @@ function spawn(
 ) {
   var shell = shellChoice !== 0;
   var label = "ChildProcess.spawn " + JSON.stringify(program);
-  if (kind === 1) {
-    throw new Error(
-      "ChildProcess.spawn with its streams piped is not simulated, since streams are not yet (geng-lang m4-simulation.md SM16)",
-    );
-  }
   if (simHasNul(program, args)) {
     return _GengSim.at(0, function () {
       fail(makeError(program, args, "ERR_INVALID_ARG_VALUE"));
@@ -145,11 +143,17 @@ function spawn(
       fail(makeError(program, args, "ENOENT"));
     }, label + " is not found");
   }
-  var child = { ended: null, waiting: [], stop: null };
-  _GengSim.at(0, function () {
-    var ran = found === null ? simNotFound(program) : found.run(found.args);
-    var killedAt = runDuration > 0 && ran.milliseconds > runDuration;
-    child.stop = _GengSim.timer(killedAt ? runDuration : ran.milliseconds, function () {
+  var child = { ended: null, waiting: [], stop: null, pipes: null, finishing: false, killed: false };
+  var piped = kind === 1;
+  var input = [];
+  var started = _GengSim.now();
+  // Its end: after its time, or killed at its limit.
+  var finish = function (ran) {
+    child.finishing = true;
+    if (child.stop !== null) child.stop();
+    var killedAt = runDuration > 0 && _GengSim.now() - started + ran.milliseconds > runDuration;
+    var delay = killedAt ? Math.max(0, started + runDuration - _GengSim.now()) : ran.milliseconds;
+    child.stop = _GengSim.timer(delay, function () {
       if (killedAt) {
         simEnd(child, -1, "SIGTERM");
         return;
@@ -158,15 +162,61 @@ function spawn(
         if (ran.output.length > 0) _GengSim.output("stdout", simText(ran.output));
         if (ran.errors.length > 0) _GengSim.output("stderr", simText(ran.errors));
       }
+      if (piped) {
+        if (ran.output.length > 0) child.pipes.output.push(ran.output);
+        if (ran.errors.length > 0) child.pipes.errors.push(ran.errors);
+      }
       simEnd(child, ran.exitCode, "");
     }, killedAt ? label + " is killed at its " + runDuration + " ms" : label + " exits " + ran.exitCode + " after " + ran.milliseconds + " ms");
-    succeed(build(child, false, null, null, null));
+  };
+  var reads = piped && found !== null && found.run.takesInput;
+  var run = function () {
+    var bytes = new Uint8Array(input.reduce(function (n, b) { return n + b.length; }, 0));
+    var at = 0;
+    input.forEach(function (b) { bytes.set(b, at); at += b.length; });
+    return found === null ? simNotFound(program) : found.run(found.args, bytes);
+  };
+  if (piped) {
+    var streams = _GengSim.streams;
+    child.pipes = {
+      input: new streams.Writable(1, {
+        write: function (chunk, ok) {
+          input.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice());
+          ok();
+        },
+        close: function (ok) {
+          ok();
+          if (reads && child.ended === null && !child.finishing && !child.killed) finish(run());
+        },
+        abort: function () {},
+      }),
+      output: new streams.Readable(1),
+      errors: new streams.Readable(1),
+    };
+  }
+  _GengSim.at(0, function () {
+    started = _GengSim.now();
+    if (!reads) finish(run());
+    else if (runDuration > 0) {
+      child.stop = _GengSim.timer(runDuration, function () {
+        simEnd(child, -1, "SIGTERM");
+      }, label + " is killed at its " + runDuration + " ms, its input still open");
+    }
+    succeed(
+      piped
+        ? build(child, true, child.pipes.input, child.pipes.output, child.pipes.errors)
+        : build(child, false, null, null, null),
+    );
   }, label + " starts");
 }
 
 function simEnd(child, code, signal) {
   if (child.ended !== null) return;
   child.ended = { code: code, signal: signal };
+  if (child.pipes !== null) {
+    child.pipes.output.close();
+    child.pipes.errors.close();
+  }
   var waiting = child.waiting;
   child.waiting = [];
   waiting.forEach(function (answer) {
@@ -188,8 +238,9 @@ function waitForExit(ending, child, succeed, fail) {
 // The child ends by the signal as an event of its own, as a real one ends
 // when node hears it has, after the kill.
 function kill(child, succeed, fail) {
-  if (child.ended === null && child.stop !== null) {
-    child.stop();
+  if (child.ended === null && !child.killed) {
+    child.killed = true;
+    if (child.stop !== null) child.stop();
     _GengSim.at(0, function () {
       simEnd(child, -1, "SIGTERM");
     }, "ChildProcess.kill ends a child");

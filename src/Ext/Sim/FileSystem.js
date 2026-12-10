@@ -6,10 +6,9 @@
 // asked for, so the engine chooses the order of operations that are under way
 // at once: two tasks that read and write one file interleave as they could on
 // a real disk. Failures carry node's codes and messages, so a program's error
-// handling sees what it would. Only the operations real programs use are here
-// (§SM15 measured the compiler's): file handles, links, ownership, times and
-// watching are not, and a program that reaches one is refused when it is
-// built.
+// handling sees what it would. Paths, file handles, links, modes, times and
+// streams of a file are here (§SM15, §SM18); ownership and watching are not,
+// and a program that reaches one is refused when it is built.
 
 var simHome = "/home/simulation";
 var simCwd = "/home/simulation/work";
@@ -17,13 +16,14 @@ var simTmp = "/tmp";
 var simDevNull = "/dev/null";
 var temporaries = 0;
 
-// A node is { kind: "file", bytes, mode, times } or { kind: "dir", entries,
-// mode, times }; `entries` maps a name to a node.
+// A node is { kind: "file", bytes }, { kind: "dir", entries } or { kind:
+// "link", target }, each with a mode and times; `entries` maps a name to a
+// node. A hard link is one node under two names.
 function simNode(kind) {
   var t = _GengSim.start + _GengSim.now();
-  var node = { kind: kind, mode: kind === "dir" ? 0o755 : 0o644, mtime: t, ctime: t, atime: t, birth: t };
+  var node = { kind: kind, mode: kind === "dir" ? 0o755 : kind === "link" ? 0o777 : 0o644, mtime: t, ctime: t, atime: t, birth: t };
   if (kind === "dir") node.entries = new Map();
-  else node.bytes = new Uint8Array(0);
+  else if (kind === "file") node.bytes = new Uint8Array(0);
   return node;
 }
 
@@ -43,9 +43,17 @@ simRoot.entries.get("dev").entries.set("null", simNode("file"));
 
 // The absolute form of a path, with `.` and `..` resolved, as a list of names.
 function simParts(pathString) {
-  var full = pathString.startsWith("/") ? pathString : simCwd + "/" + pathString;
-  var parts = [];
-  full.split("/").forEach(function (part) {
+  return simResolve(pathString.startsWith("/") ? [] : simParts0(simCwd), pathString);
+}
+
+function simParts0(absolute) {
+  return absolute.split("/").filter(function (p) { return p !== ""; });
+}
+
+// A path read from the directory `base`, as a list of names.
+function simResolve(base, pathString) {
+  var parts = pathString.startsWith("/") ? [] : base.slice();
+  pathString.split("/").forEach(function (part) {
     if (part === "" || part === ".") return;
     if (part === "..") parts.pop();
     else parts.push(part);
@@ -57,14 +65,18 @@ function simJoin(parts) {
   return "/" + parts.join("/");
 }
 
-// node's message: the code, what it means, the call, and the path or paths,
-// `'old' -> 'new'` for a call that names two. `pathString` null leaves the
-// path out, as node does for a read of a directory.
+// node's error: an Error whose message is the code, what it means, the call,
+// and the path or paths, `'old' -> 'new'` for a call that names two.
+// `pathString` null leaves the path out, as node does for a read of a
+// directory. A stream that fails with one prints it as node's does.
 function SimError(code, text, syscall, pathString, second) {
-  this.code = code;
-  this.message =
+  var error = new Error(
     code + ": " + text + ", " + syscall +
-    (pathString === null ? "" : " '" + pathString + "'" + (second === undefined ? "" : " -> '" + second + "'"));
+      (pathString === null ? "" : " '" + pathString + "'" + (second === undefined ? "" : " -> '" + second + "'")),
+  );
+  error.code = code;
+  error.simulated = true;
+  return error;
 }
 
 var simTexts = {
@@ -75,6 +87,9 @@ var simTexts = {
   ENOTEMPTY: "directory not empty",
   EACCES: "permission denied",
   EINVAL: "invalid argument",
+  EBADF: "bad file descriptor",
+  ELOOP: "too many symbolic links encountered",
+  EPERM: "operation not permitted",
 };
 
 function simFail(code, syscall, pathString, second) {
@@ -82,22 +97,37 @@ function simFail(code, syscall, pathString, second) {
 }
 
 // The node at a path, and its parent's: missing names are null; a name under a
-// file is ENOTDIR.
-function simLookup(pathString, syscall) {
+// file is ENOTDIR. A symbolic link on the way is followed, and the last name's
+// only when `follow` is not false, as lstat, readlink, unlink and rm do not;
+// `parts` is the path as it was resolved.
+function simLookup(pathString, syscall, follow) {
   var parts = simParts(pathString);
-  var node = simRoot;
-  var parent = null;
-  for (var i = 0; i < parts.length; i++) {
-    if (node.kind !== "dir") simFail("ENOTDIR", syscall, pathString);
-    parent = node;
-    node = node.entries.get(parts[i]) || null;
-    if (node === null && i < parts.length - 1) simFail("ENOENT", syscall, pathString);
+  var hops = 0;
+  for (;;) {
+    var node = simRoot;
+    var parent = null;
+    var resolved = true;
+    for (var i = 0; i < parts.length; i++) {
+      if (node.kind !== "dir") simFail("ENOTDIR", syscall, pathString);
+      parent = node;
+      node = node.entries.get(parts[i]) || null;
+      if (node === null) {
+        if (i < parts.length - 1) simFail("ENOENT", syscall, pathString);
+        break;
+      }
+      if (node.kind === "link" && (i < parts.length - 1 || follow !== false)) {
+        if (++hops > 40) simFail("ELOOP", syscall, pathString);
+        parts = simResolve(parts.slice(0, i), node.target).concat(parts.slice(i + 1));
+        resolved = false;
+        break;
+      }
+    }
+    if (resolved) return { node: node, parent: parent, name: parts[parts.length - 1], parts: parts };
   }
-  return { node: node, parent: parent, name: parts[parts.length - 1], parts: parts };
 }
 
-function simExisting(pathString, syscall) {
-  var found = simLookup(pathString, syscall);
+function simExisting(pathString, syscall, follow) {
+  var found = simLookup(pathString, syscall, follow);
   if (found.node === null) simFail("ENOENT", syscall, pathString);
   return found;
 }
@@ -115,7 +145,7 @@ function simOperation(label, pathString, run, succeed, fail, makeError) {
       try {
         result = run();
       } catch (e) {
-        if (e instanceof SimError) {
+        if (e && e.simulated) {
           fail(makeError(e.code, e.message));
           return;
         }
@@ -127,8 +157,10 @@ function simOperation(label, pathString, run, succeed, fail, makeError) {
   );
 }
 
+// node's entity kinds as the real file numbers them: a file 0, a directory 1,
+// a symbolic link 4.
 function simKind(node) {
-  return node.kind === "dir" ? 1 : 0;
+  return node.kind === "dir" ? 1 : node.kind === "link" ? 4 : 0;
 }
 
 function readFile(makeError, pathString, succeed, fail) {
@@ -184,7 +216,7 @@ function access(makeError, read, write, execute, pathString, succeed, fail) {
 
 function remove(makeError, recursive, pathString, succeed, fail) {
   return simOperation("remove", pathString, function () {
-    var found = simExisting(pathString, "lstat");
+    var found = simExisting(pathString, "lstat", false);
     if (found.node.kind === "dir" && !recursive) {
       var e = new SimError("ERR_FS_EISDIR", "", "", null);
       e.message = "Path is a directory: rm returned EISDIR (is a directory) " + pathString;
@@ -198,7 +230,7 @@ function remove(makeError, recursive, pathString, succeed, fail) {
 
 function unlink(makeError, pathString, succeed, fail) {
   return simOperation("unlink", pathString, function () {
-    var found = simExisting(pathString, "unlink");
+    var found = simExisting(pathString, "unlink", false);
     if (found.node.kind === "dir") simFail("EISDIR", "unlink", pathString);
     found.parent.entries.delete(found.name);
     simTouch(found.parent);
@@ -260,9 +292,9 @@ function mkdtemp(makeError, prefix, succeed, fail) {
 function rename(makeError, oldPath, newPath, succeed, fail) {
   return simOperation("move", oldPath, function () {
     var fail2 = function (code) { simFail(code, "rename", oldPath, newPath); };
-    var from = simLookup(oldPath, "rename");
+    var from = simLookup(oldPath, "rename", false);
     if (from.node === null) fail2("ENOENT");
-    var to = simLookup(newPath, "rename");
+    var to = simLookup(newPath, "rename", false);
     if (to.parent === null || to.parent.kind !== "dir") fail2("ENOENT");
     if (to.node !== null) {
       if (to.node.kind === "dir" && from.node.kind !== "dir") fail2("EISDIR");
@@ -306,7 +338,7 @@ function truncate(makeError, length, pathString, succeed, fail) {
 }
 
 function simMetadata(makeMetadata, node) {
-  var size = node.kind === "dir" ? 4096 : node.bytes.length;
+  var size = node.kind === "dir" ? 4096 : node.kind === "link" ? node.target.length : node.bytes.length;
   return makeMetadata(simKind(node), 1, 1000, 1000, size, 4096, Math.ceil(size / 512), Math.floor(node.atime), Math.floor(node.mtime), Math.floor(node.ctime), Math.floor(node.birth));
 }
 
@@ -318,7 +350,7 @@ function stat(makeMetadata, makeError, pathString, succeed, fail) {
 
 function lstat(makeMetadata, makeError, pathString, succeed, fail) {
   return simOperation("metadata", pathString, function () {
-    return simMetadata(makeMetadata, simExisting(pathString, "lstat").node);
+    return simMetadata(makeMetadata, simExisting(pathString, "lstat", false).node);
   }, succeed, fail, makeError);
 }
 
@@ -336,4 +368,278 @@ function tmpDir(succeed, fail) {
 
 function devNull(succeed, fail) {
   succeed(simDevNull);
+}
+
+// MODES AND TIMES
+
+function chmod(makeError, mode, pathString, succeed, fail) {
+  return simOperation("changeAccess", pathString, function () {
+    var node = simExisting(pathString, "chmod").node;
+    node.mode = parseInt(mode, 8) & 0o7777;
+    node.ctime = _GengSim.start + _GengSim.now();
+  }, function () { succeed(); }, fail, makeError);
+}
+
+// Seconds since the epoch, as `Int64`s.
+function simSetTimes(node, atime, mtime) {
+  node.atime = Number(atime) * 1000;
+  node.mtime = Number(mtime) * 1000;
+  node.ctime = _GengSim.start + _GengSim.now();
+}
+
+function utimes(makeError, atime, mtime, pathString, succeed, fail) {
+  return simOperation("changeTimes", pathString, function () {
+    simSetTimes(simExisting(pathString, "utime").node, atime, mtime);
+  }, function () { succeed(); }, fail, makeError);
+}
+
+function lutimes(makeError, atime, mtime, pathString, succeed, fail) {
+  return simOperation("changeTimes", pathString, function () {
+    simSetTimes(simExisting(pathString, "lutime", false).node, atime, mtime);
+  }, function () { succeed(); }, fail, makeError);
+}
+
+// LINKS
+
+// A hard link: the node under a second name. A directory cannot have one.
+function link(makeError, src, dest, succeed, fail) {
+  return simOperation("hardLink", src, function () {
+    var from = simLookup(src, "link", false);
+    if (from.node === null) simFail("ENOENT", "link", src, dest);
+    if (from.node.kind === "dir") simFail("EPERM", "link", src, dest);
+    var to = simLookup(dest, "link", false);
+    if (to.parent === null || to.parent.kind !== "dir") simFail("ENOENT", "link", src, dest);
+    if (to.node !== null) simFail("EEXIST", "link", src, dest);
+    to.parent.entries.set(to.name, from.node);
+    simTouch(to.parent);
+  }, function () { succeed(); }, fail, makeError);
+}
+
+// A symbolic link at `dest` naming `src`, which need not exist.
+function symlink(makeError, src, dest, succeed, fail) {
+  return simOperation("softLink", dest, function () {
+    var to = simLookup(dest, "symlink", false);
+    if (to.parent === null || to.parent.kind !== "dir") simFail("ENOENT", "symlink", src, dest);
+    if (to.node !== null) simFail("EEXIST", "symlink", src, dest);
+    var node = simNode("link");
+    node.target = src;
+    to.parent.entries.set(to.name, node);
+    simTouch(to.parent);
+  }, function () { succeed(); }, fail, makeError);
+}
+
+function readLink(makeError, pathString, succeed, fail) {
+  return simOperation("readLink", pathString, function () {
+    var node = simExisting(pathString, "readlink", false).node;
+    if (node.kind !== "link") simFail("EINVAL", "readlink", pathString);
+    return node.target;
+  }, succeed, fail, makeError);
+}
+
+// HANDLES
+
+// An open file: its node, and whether it may be read and written. The node
+// stays the handle's when its name is removed, as an open file does.
+var simHandles = new Map();
+var simNextHandle = 3;
+
+function simHandle(fd, syscall) {
+  var handle = simHandles.get(fd);
+  if (handle === undefined) simFail("EBADF", syscall, null);
+  return handle;
+}
+
+// The flags FileHandle opens with: r, r+, w, w+, wx, wx+.
+function open(makeError, access, pathString, succeed, fail) {
+  return simOperation("open", pathString, function () {
+    var readable = access.startsWith("r") || access.endsWith("+");
+    var writable = access !== "r";
+    var creates = access.startsWith("w");
+    var exclusive = access.indexOf("x") >= 0;
+    var found = simLookup(pathString, "open");
+    var node = found.node;
+    if (node === null) {
+      if (!creates) simFail("ENOENT", "open", pathString);
+      if (found.parent === null || found.parent.kind !== "dir") simFail("ENOENT", "open", pathString);
+      node = simNode("file");
+      found.parent.entries.set(found.name, node);
+      simTouch(found.parent);
+    } else {
+      if (exclusive) simFail("EEXIST", "open", pathString);
+      if (node.kind === "dir" && writable) simFail("EISDIR", "open", pathString);
+      if (creates) {
+        node.bytes = new Uint8Array(0);
+        simTouch(node);
+      }
+    }
+    var fd = simNextHandle++;
+    simHandles.set(fd, { node: node, readable: readable, writable: writable });
+    return fd;
+  }, succeed, fail, makeError);
+}
+
+function close(makeError, fd, succeed, fail) {
+  return simOperation("close", "fd " + fd, function () {
+    simHandle(fd, "close");
+    simHandles.delete(fd);
+  }, function () { succeed(); }, fail, makeError);
+}
+
+// From `offset`, `length` bytes, or to the end when it is negative.
+function readFromOffset(makeError, fd, offset, length, succeed, fail) {
+  return simOperation("read", "fd " + fd, function () {
+    var handle = simHandle(fd, "read");
+    if (!handle.readable) simFail("EBADF", "read", null);
+    if (handle.node.kind === "dir") simFail("EISDIR", "read", null);
+    var from = Math.min(Math.max(0, Number(offset)), handle.node.bytes.length);
+    var to = length < 0 ? handle.node.bytes.length : Math.min(handle.node.bytes.length, from + length);
+    return handle.node.bytes.slice(from, to);
+  }, succeed, fail, makeError);
+}
+
+// At `offset`, past the end if need be, the gap zeros.
+function simWriteAt(node, at, bytes) {
+  var end = at + bytes.length;
+  if (end > node.bytes.length) {
+    var grown = new Uint8Array(end);
+    grown.set(node.bytes, 0);
+    node.bytes = grown;
+  }
+  node.bytes.set(bytes, at);
+  simTouch(node);
+}
+
+function simCopy(data) {
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+}
+
+function writeFromOffset(makeError, fd, offset, bytes, succeed, fail) {
+  return simOperation("write", "fd " + fd, function () {
+    var handle = simHandle(fd, "write");
+    if (!handle.writable) simFail("EBADF", "write", null);
+    simWriteAt(handle.node, Math.max(0, Number(offset)), simCopy(bytes));
+  }, function () { succeed(); }, fail, makeError);
+}
+
+function ftruncate(makeError, len, fd, succeed, fail) {
+  return simOperation("truncate", "fd " + fd, function () {
+    var handle = simHandle(fd, "ftruncate");
+    if (!handle.writable) simFail("EINVAL", "ftruncate", null);
+    var bytes = new Uint8Array(Number(len));
+    bytes.set(handle.node.bytes.subarray(0, Math.min(handle.node.bytes.length, bytes.length)));
+    handle.node.bytes = bytes;
+    simTouch(handle.node);
+  }, function () { succeed(); }, fail, makeError);
+}
+
+function fstat(makeMetadata, makeError, fd, succeed, fail) {
+  return simOperation("metadata", "fd " + fd, function () {
+    return simMetadata(makeMetadata, simHandle(fd, "fstat").node);
+  }, succeed, fail, makeError);
+}
+
+function fchmod(makeError, mode, fd, succeed, fail) {
+  return simOperation("changeAccess", "fd " + fd, function () {
+    var node = simHandle(fd, "fchmod").node;
+    node.mode = parseInt(mode, 8) & 0o7777;
+    node.ctime = _GengSim.start + _GengSim.now();
+  }, function () { succeed(); }, fail, makeError);
+}
+
+function futimes(makeError, atime, mtime, fd, succeed, fail) {
+  return simOperation("changeTimes", "fd " + fd, function () {
+    simSetTimes(simHandle(fd, "futime").node, atime, mtime);
+  }, function () { succeed(); }, fail, makeError);
+}
+
+// Nothing to flush: the file system is memory.
+function fsync(makeError, fd, succeed, fail) {
+  return simOperation("sync", "fd " + fd, function () {
+    simHandle(fd, "fsync");
+  }, function () { succeed(); }, fail, makeError);
+}
+
+function fdatasync(makeError, fd, succeed, fail) {
+  return simOperation("sync", "fd " + fd, function () {
+    simHandle(fd, "fdatasync");
+  }, function () { succeed(); }, fail, makeError);
+}
+
+// STREAMS
+
+// A readable of the file's bytes from `start` to `end`, inclusive, or to the
+// end when `end` is -1, in node's 64 KiB chunks. The file is opened at the
+// first read, and a failure to open it is the stream's, as node reports one.
+function readFileStream(makeError, start, end, pathString, succeed, fail) {
+  var readable = new _GengSim.streams.Readable(1);
+  var bytes = null;
+  var at = 0;
+  readable.onSpace = function () {
+    while (readable.state === "open" && !readable.full()) {
+      if (bytes === null) {
+        try {
+          var node = simExisting(pathString, "open").node;
+          if (node.kind === "dir") simFail("EISDIR", "read", null);
+          var last = end === -1 ? node.bytes.length : Math.min(node.bytes.length, end + 1);
+          bytes = node.bytes.slice(Math.min(start, last), last);
+        } catch (e) {
+          if (!(e && e.simulated)) throw e;
+          readable.error(e);
+          return;
+        }
+      }
+      if (at >= bytes.length) {
+        readable.close();
+        return;
+      }
+      readable.push(bytes.slice(at, at + 65536));
+      at += 65536;
+    }
+  };
+  succeed(readable);
+}
+
+// A writable into the file: from its start, emptying it (`pos` 0); at its
+// end (-1); or from `pos`, the rest replaced by what is written. The file is
+// opened when the stream is made, and a failure to open it fails the stream.
+function writeFileStream(makeError, pos, pathString, succeed, fail) {
+  var node = null;
+  var at = 0;
+  var written = 0;
+  var writable = new _GengSim.streams.Writable(1, {
+    write: function (chunk, ok, failed) {
+      var bytes = simCopy(chunk);
+      simWriteAt(node, pos === -1 ? node.bytes.length : at, bytes);
+      at += bytes.length;
+      written += bytes.length;
+      ok();
+    },
+    close: function (ok, failed) {
+      if (pos > 0) {
+        node.bytes = node.bytes.slice(0, pos + written);
+      }
+      ok();
+    },
+    abort: function () {},
+  });
+  try {
+    var found = simLookup(pathString, "open");
+    node = found.node;
+    if (node === null) {
+      if (pos > 0) simFail("ENOENT", "open", pathString);
+      if (found.parent === null || found.parent.kind !== "dir") simFail("ENOENT", "open", pathString);
+      node = simNode("file");
+      found.parent.entries.set(found.name, node);
+      simTouch(found.parent);
+    } else if (node.kind === "dir") {
+      simFail("EISDIR", "open", pathString);
+    } else if (pos === 0) {
+      node.bytes = new Uint8Array(0);
+    }
+    at = pos > 0 ? pos : 0;
+  } catch (e) {
+    if (!(e && e.simulated)) throw e;
+    writable.error(e);
+  }
+  succeed(writable);
 }
